@@ -89,6 +89,39 @@ function isValidHostname(host: string): boolean {
   return name.split(".").every((label) => hostnameLabelRegex.test(label));
 }
 
+// One rule per scan setting, shared by the global variable and its
+// per-format variants (SCAN_RESOLUTION / SCAN_RESOLUTION_PDF / _JPG), so the
+// three can never disagree about what is valid.
+const jpegQualityRule = () => z.coerce.number().int().min(1).max(100);
+const postProcessRule = () => z.enum(POST_PROCESS_VALUES);
+const scanColorModeRule = () => z.enum(SCAN_COLOR_MODE_VALUES);
+// Universal target DPI. Sanity-bounded only — the real validity check is
+// per-printer at session time (CAPA-advertised lists on ESC/I-2; fixed
+// rasters on legacy).
+const scanResolutionRule = (envName: string) =>
+  z.coerce
+    .number()
+    .int()
+    .min(50, `${envName} must be 50-1200`)
+    .max(1200, `${envName} must be 50-1200`);
+
+/** The output formats a scan can produce; also the per-format settings' keys. */
+export const SCAN_FORMATS = ["pdf", "jpg"] as const;
+export type ScanFormat = (typeof SCAN_FORMATS)[number];
+
+// Per-format settings: optional variants of the four scan settings, keyed by
+// the scan's output format (issue #261). Every field is optional — an unset
+// one inherits the global variable (see effectiveScanSettings).
+const perFormatSettingsSchema = (suffix: "PDF" | "JPG") =>
+  z
+    .object({
+      scanResolution: scanResolutionRule(`SCAN_RESOLUTION_${suffix}`).optional(),
+      scanColorMode: scanColorModeRule().optional(),
+      jpegQuality: jpegQualityRule().optional(),
+      postProcess: postProcessRule().optional(),
+    })
+    .default({});
+
 export const configSchema = z
   .object({
     printerIp: z.string().regex(ipv4Regex, "PRINTER_IP must be a valid IPv4 address").optional(),
@@ -110,9 +143,9 @@ export const configSchema = z
     logLevel: z.enum(["debug", "info", "warn", "error"]).default("info"),
     logFormat: z.enum(["text", "json"]).default("text"),
     language: z.string().length(2).default("en"),
-    jpegQuality: z.coerce.number().int().min(1).max(100).default(DEFAULT_JPEG_QUALITY),
+    jpegQuality: jpegQualityRule().default(DEFAULT_JPEG_QUALITY),
     previewAction: z.enum(["reject", "jpg", "pdf"]).default("reject"),
-    postProcess: z.enum(POST_PROCESS_VALUES).default("none"),
+    postProcess: postProcessRule().default("none"),
     // Panel-less fallbacks — consulted whenever no panel choice reaches us:
     // the FF-680W job-number flow, and every host-triggered scan (scan-now).
     scanFormat: z.enum(["jpg", "pdf"]).default("pdf"),
@@ -120,16 +153,15 @@ export const configSchema = z
     // Shared secret for the POST /scan webhook on the health port. Unset =
     // endpoint off (404). Whitespace-only is a misconfiguration, not "off".
     scanTriggerToken: z.string().trim().min(1, "SCAN_TRIGGER_TOKEN must not be blank").optional(),
-    // Universal target DPI. Sanity-bounded only — the real validity check is
-    // per-printer at session time (CAPA-advertised lists on ESC/I-2; fixed
-    // rasters on legacy). Unset = each dialect's pinned default.
-    scanResolution: z.coerce
-      .number()
-      .int()
-      .min(50, "SCAN_RESOLUTION must be 50-1200")
-      .max(1200, "SCAN_RESOLUTION must be 50-1200")
-      .optional(),
-    scanColorMode: z.enum(SCAN_COLOR_MODE_VALUES).default(DEFAULT_SCAN_COLOR_MODE),
+    // Unset = each dialect's pinned default.
+    scanResolution: scanResolutionRule("SCAN_RESOLUTION").optional(),
+    scanColorMode: scanColorModeRule().default(DEFAULT_SCAN_COLOR_MODE),
+    perFormat: z
+      .object({
+        pdf: perFormatSettingsSchema("PDF"),
+        jpg: perFormatSettingsSchema("JPG"),
+      })
+      .default({ pdf: {}, jpg: {} }),
     esciForceSource: z.enum(["flatbed", "adf-simplex", "adf-duplex"]).optional(),
     printerProtocol: z.enum(["auto", "esci2", "esci2-plain", "esci"]).default("auto"),
     // Diagnostic-only. When true and the legacy `ESC @` init returns a non-ACK,
@@ -251,6 +283,67 @@ export const configSchema = z
 
 export type Config = z.infer<typeof configSchema>;
 
+/** The four scan settings that have per-format variants, resolved for one scan. */
+export interface ScanSettings {
+  /** Target DPI; undefined = the dialect's pinned default. */
+  scanResolution: number | undefined;
+  scanColorMode: Config["scanColorMode"];
+  jpegQuality: number;
+  postProcess: Config["postProcess"];
+}
+
+/**
+ * The settings one scan runs with, given its output format. Each setting is
+ * taken from the first place that sets it: a per-scan override (the POST /scan
+ * query), then the per-format variable for `format`, then the global variable.
+ * This is the only place that order is written down — every trigger path
+ * reaches it through dispatchScanSession.
+ */
+export function effectiveScanSettings(
+  config: Pick<
+    Config,
+    "perFormat" | "scanResolution" | "scanColorMode" | "jpegQuality" | "postProcess"
+  >,
+  format: ScanFormat,
+  overrides: Partial<ScanSettings> = {},
+): ScanSettings {
+  const variant = config.perFormat[format];
+  return {
+    scanResolution: overrides.scanResolution ?? variant.scanResolution ?? config.scanResolution,
+    scanColorMode: overrides.scanColorMode ?? variant.scanColorMode ?? config.scanColorMode,
+    jpegQuality: overrides.jpegQuality ?? variant.jpegQuality ?? config.jpegQuality,
+    postProcess: overrides.postProcess ?? variant.postProcess ?? config.postProcess,
+  };
+}
+
+/** The env-var names of the per-format variables that are set, for the startup banner. */
+export function describePerFormatSettings(config: Pick<Config, "perFormat">): string[] {
+  const names = {
+    scanResolution: "SCAN_RESOLUTION",
+    scanColorMode: "SCAN_COLOR_MODE",
+    jpegQuality: "JPEG_QUALITY",
+    postProcess: "POST_PROCESS",
+  } as const;
+  const out: string[] = [];
+  for (const format of SCAN_FORMATS) {
+    const variant = config.perFormat[format];
+    for (const key of Object.keys(names) as (keyof typeof names)[]) {
+      const value = variant[key];
+      if (value !== undefined) out.push(`${names[key]}_${format.toUpperCase()}=${value}`);
+    }
+  }
+  return out;
+}
+
+function readPerFormatEnv(suffix: "PDF" | "JPG") {
+  return {
+    scanResolution: process.env[`SCAN_RESOLUTION_${suffix}`] || undefined,
+    scanColorMode: process.env[`SCAN_COLOR_MODE_${suffix}`] || undefined,
+    jpegQuality: process.env[`JPEG_QUALITY_${suffix}`] || undefined,
+    postProcess: process.env[`POST_PROCESS_${suffix}`] || undefined,
+  };
+}
+
 export function loadConfig(): Config {
   if (process.env.LEGACY_FORCE_SOURCE !== undefined) {
     throw new Error(
@@ -292,6 +385,10 @@ export function loadConfig(): Config {
     scanTriggerToken: process.env.SCAN_TRIGGER_TOKEN || undefined,
     scanResolution: process.env.SCAN_RESOLUTION || undefined,
     scanColorMode: process.env.SCAN_COLOR_MODE || undefined,
+    perFormat: {
+      pdf: readPerFormatEnv("PDF"),
+      jpg: readPerFormatEnv("JPG"),
+    },
     tempDir: process.env.TEMP_DIR || undefined,
     shutdownTimeoutMs: process.env.SHUTDOWN_TIMEOUT_MS || undefined,
     esci2TimeoutMs: process.env.ESCI2_TIMEOUT_MS || undefined,

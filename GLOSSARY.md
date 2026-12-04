@@ -86,6 +86,10 @@ _Avoid_: requested DPI, scan DPI
 The DPI the printer is actually set to scan at; fixed by the dialect on a legacy printer.
 _Avoid_: delivered DPI, scan DPI
 
+**Per-format setting**:
+A variant of a scan setting (target resolution, colour mode, JPEG quality or post-processing mode) that applies only to scans of one output format, and falls back to the setting itself when unset.
+_Avoid_: profile, preset, scan profile
+
 ## Scan session
 
 **Scan**:
