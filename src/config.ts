@@ -92,9 +92,18 @@ function isValidHostname(host: string): boolean {
 // One rule per scan setting, shared by the global variable and its
 // per-format variants (SCAN_RESOLUTION / SCAN_RESOLUTION_PDF / _JPG), so the
 // three can never disagree about what is valid.
-const jpegQualityRule = () => z.coerce.number().int().min(1).max(100);
-const postProcessRule = () => z.enum(POST_PROCESS_VALUES);
-const scanColorModeRule = () => z.enum(SCAN_COLOR_MODE_VALUES);
+// Each takes the env-var name so a bad value is reported against the variable
+// the user set, not the config field it lands in.
+const jpegQualityRule = (envName: string) =>
+  z.coerce
+    .number(`${envName} must be a whole number 1-100`)
+    .int(`${envName} must be a whole number 1-100`)
+    .min(1, `${envName} must be 1-100`)
+    .max(100, `${envName} must be 1-100`);
+const postProcessRule = (envName: string) =>
+  z.enum(POST_PROCESS_VALUES, `${envName} must be one of ${POST_PROCESS_VALUES.join(", ")}`);
+const scanColorModeRule = (envName: string) =>
+  z.enum(SCAN_COLOR_MODE_VALUES, `${envName} must be one of ${SCAN_COLOR_MODE_VALUES.join(", ")}`);
 // Universal target DPI. Sanity-bounded only — the real validity check is
 // per-printer at session time (CAPA-advertised lists on ESC/I-2; fixed
 // rasters on legacy).
@@ -116,11 +125,13 @@ const perFormatSettingsSchema = (suffix: "PDF" | "JPG") =>
   z
     .object({
       scanResolution: scanResolutionRule(`SCAN_RESOLUTION_${suffix}`).optional(),
-      scanColorMode: scanColorModeRule().optional(),
-      jpegQuality: jpegQualityRule().optional(),
-      postProcess: postProcessRule().optional(),
+      scanColorMode: scanColorModeRule(`SCAN_COLOR_MODE_${suffix}`).optional(),
+      jpegQuality: jpegQualityRule(`JPEG_QUALITY_${suffix}`).optional(),
+      postProcess: postProcessRule(`POST_PROCESS_${suffix}`).optional(),
     })
-    .default({});
+    // prefault, not default: the empty input is parsed, so every config gets
+    // its own object instead of sharing one default instance.
+    .prefault({});
 
 export const configSchema = z
   .object({
@@ -143,9 +154,9 @@ export const configSchema = z
     logLevel: z.enum(["debug", "info", "warn", "error"]).default("info"),
     logFormat: z.enum(["text", "json"]).default("text"),
     language: z.string().length(2).default("en"),
-    jpegQuality: jpegQualityRule().default(DEFAULT_JPEG_QUALITY),
+    jpegQuality: jpegQualityRule("JPEG_QUALITY").default(DEFAULT_JPEG_QUALITY),
     previewAction: z.enum(["reject", "jpg", "pdf"]).default("reject"),
-    postProcess: postProcessRule().default("none"),
+    postProcess: postProcessRule("POST_PROCESS").default("none"),
     // Panel-less fallbacks — consulted whenever no panel choice reaches us:
     // the FF-680W job-number flow, and every host-triggered scan (scan-now).
     scanFormat: z.enum(["jpg", "pdf"]).default("pdf"),
@@ -155,13 +166,13 @@ export const configSchema = z
     scanTriggerToken: z.string().trim().min(1, "SCAN_TRIGGER_TOKEN must not be blank").optional(),
     // Unset = each dialect's pinned default.
     scanResolution: scanResolutionRule("SCAN_RESOLUTION").optional(),
-    scanColorMode: scanColorModeRule().default(DEFAULT_SCAN_COLOR_MODE),
+    scanColorMode: scanColorModeRule("SCAN_COLOR_MODE").default(DEFAULT_SCAN_COLOR_MODE),
     perFormat: z
       .object({
         pdf: perFormatSettingsSchema("PDF"),
         jpg: perFormatSettingsSchema("JPG"),
       })
-      .default({ pdf: {}, jpg: {} }),
+      .prefault({}),
     esciForceSource: z.enum(["flatbed", "adf-simplex", "adf-duplex"]).optional(),
     printerProtocol: z.enum(["auto", "esci2", "esci2-plain", "esci"]).default("auto"),
     // Diagnostic-only. When true and the legacy `ESC @` init returns a non-ACK,

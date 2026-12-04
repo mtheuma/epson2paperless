@@ -591,7 +591,7 @@ describe("postProcessTempPages with grayscaleConversion=force", () => {
 
     await postProcessTempPages(dir, "none", { jpegQuality: 90, grayscaleConversion: "force" }, log);
 
-    expect(errors.some((m) => m.includes("SCAN_COLOR_MODE=grayscale"))).toBe(true);
+    expect(errors.some((m) => m.includes("despite the greyscale colour mode"))).toBe(true);
     fs.rmSync(dir, { recursive: true, force: true });
   });
 

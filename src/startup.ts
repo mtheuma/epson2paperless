@@ -635,7 +635,7 @@ export async function dispatchScanSession(args: DispatchArgs): Promise<void> {
   const grayscaleConversion = resolveGrayscaleConversion(settings.scanColorMode, false);
   if (grayscaleConversion === "force") {
     log.info(
-      "SCAN_COLOR_MODE=grayscale: the legacy ESC/I wire has no greyscale request — " +
+      "Greyscale requested: the legacy ESC/I wire has no greyscale request — " +
         "scanning in colour and converting to greyscale host-side.",
     );
   }

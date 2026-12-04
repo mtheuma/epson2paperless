@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach } from "vitest";
+import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import { writeFileSync, mkdtempSync, rmSync } from "node:fs";
 import path from "node:path";
 import os from "node:os";
@@ -797,6 +797,10 @@ describe("SCAN_TRIGGER_TOKEN", () => {
     }
     process.env.PRINTER_IP = "192.0.2.5";
   });
+  // The last case sets a blank token; don't leave it for later describes.
+  afterEach(() => {
+    delete process.env.SCAN_TRIGGER_TOKEN;
+  });
 
   it("is undefined when unset (webhook disabled)", () => {
     expect(loadConfig().scanTriggerToken).toBeUndefined();
@@ -823,8 +827,6 @@ describe("per-format settings (#261)", () => {
 
   beforeEach(() => {
     delete process.env.PRINTER_HOSTNAME;
-    // The describe above leaves a blank token behind, which fails validation.
-    delete process.env.SCAN_TRIGGER_TOKEN;
     process.env.PRINTER_IP = "192.0.2.58";
     for (const name of VARS) {
       delete process.env[name];
@@ -869,13 +871,33 @@ describe("per-format settings (#261)", () => {
     for (const [name, bad] of [
       ["JPEG_QUALITY_PDF", "0"],
       ["JPEG_QUALITY_JPG", "101"],
+      ["JPEG_QUALITY_JPG", "high"],
       ["SCAN_COLOR_MODE_PDF", "colour"],
       ["POST_PROCESS_JPG", "sharpen"],
     ]) {
       process.env[name] = bad;
-      expect(() => loadConfig(), name).toThrow();
+      expect(() => loadConfig(), name).toThrow(new RegExp(`${name} must be`));
       delete process.env[name];
     }
+  });
+
+  it("names the global variable for a bad global value too", () => {
+    for (const [name, bad] of [
+      ["JPEG_QUALITY", "0"],
+      ["SCAN_COLOR_MODE", "colour"],
+      ["POST_PROCESS", "sharpen"],
+    ]) {
+      process.env[name] = bad;
+      expect(() => loadConfig(), name).toThrow(new RegExp(`${name} must be`));
+      delete process.env[name];
+    }
+  });
+
+  it("gives every config its own per-format objects", () => {
+    const a = makeConfig();
+    const b = makeConfig();
+    expect(a.perFormat.pdf).not.toBe(b.perFormat.pdf);
+    expect(a.perFormat.jpg).not.toBe(b.perFormat.jpg);
   });
 
   describe("effectiveScanSettings", () => {
