@@ -2,6 +2,8 @@
 
 One running `epson2paperless` is one entry on the printer's **Scan to Computer** list. To offer several entries with different settings (say a greyscale PDF preset for documents and a colour JPG preset for photos) run one instance per entry, each with its own MAC address on your LAN.
 
+If the settings only need to differ between PDF and JPG scans, one instance is enough: see [Per-format settings](../README.md#per-format-settings).
+
 ## Why one instance per MAC
 
 The printer builds its destination list from the keepalive replies it receives, and it keeps one entry per sending network identity. Tested on an ET-4956 (issue [#170](https://github.com/mtheuma/epson2paperless/issues/170)) and reported on an ET-4800 (issue [#105](https://github.com/mtheuma/epson2paperless/issues/105)):

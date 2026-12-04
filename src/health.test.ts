@@ -109,8 +109,7 @@ describe("POST /scan webhook", () => {
       defaults: {
         scanFormat: "pdf" as const,
         scanSides: "duplex" as const,
-        postProcess: "none" as const,
-        scanColorMode: "color" as const,
+        settingsFor: () => ({ postProcess: "none" as const, scanColorMode: "color" as const }),
       },
       isBusy: () => false,
       onScan,
@@ -326,8 +325,7 @@ describe("malformed request paths", () => {
         defaults: {
           scanFormat: "pdf",
           scanSides: "duplex",
-          postProcess: "none",
-          scanColorMode: "color",
+          settingsFor: () => ({ postProcess: "none", scanColorMode: "color" }),
         },
         isBusy: () => false,
         onScan,

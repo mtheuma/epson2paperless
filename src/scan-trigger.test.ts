@@ -1,13 +1,12 @@
 import { describe, it, expect } from "vitest";
-import { authorize, parseScanParams } from "./scan-trigger.js";
+import { authorize, parseScanParams, type ScanTriggerDefaults } from "./scan-trigger.js";
 import { POST_PROCESS_VALUES, SCAN_COLOR_MODE_VALUES } from "./config.js";
 
-const DEFAULTS = {
+const DEFAULTS: ScanTriggerDefaults = {
   scanFormat: "pdf",
   scanSides: "duplex",
-  postProcess: "document",
-  scanColorMode: "color",
-} as const;
+  settingsFor: () => ({ postProcess: "document", scanColorMode: "color" }),
+};
 
 describe("authorize", () => {
   it("accepts a matching Bearer token", () => {
@@ -133,6 +132,32 @@ describe("parseScanParams", () => {
     expect(parseScanParams(new URLSearchParams("postprocess=none"), DEFAULTS)).toMatchObject({
       postProcess: "document",
     });
+  });
+
+  it("defaults postProcess and colorMode by the request's own format", () => {
+    const byFormat: ScanTriggerDefaults = {
+      scanFormat: "pdf",
+      scanSides: "duplex",
+      settingsFor: (format) =>
+        format === "pdf"
+          ? { postProcess: "document", scanColorMode: "auto" }
+          : { postProcess: "none", scanColorMode: "color" },
+    };
+    // No format in the query: SCAN_FORMAT decides which settings apply.
+    expect(parseScanParams(new URLSearchParams(""), byFormat)).toMatchObject({
+      format: "pdf",
+      postProcess: "document",
+      colorMode: "auto",
+    });
+    expect(parseScanParams(new URLSearchParams("format=jpg"), byFormat)).toMatchObject({
+      format: "jpg",
+      postProcess: "none",
+      colorMode: "color",
+    });
+    // A query value still wins over the format's configured one.
+    expect(
+      parseScanParams(new URLSearchParams("format=jpg&colorMode=auto"), byFormat),
+    ).toMatchObject({ postProcess: "none", colorMode: "auto" });
   });
 
   it("does not accept an empty value as an override", () => {

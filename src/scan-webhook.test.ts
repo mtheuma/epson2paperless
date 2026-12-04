@@ -155,17 +155,15 @@ describe("scan webhook wiring", () => {
     expect(args.duplex).toBe(false);
   });
 
-  it("applies postProcess/colorMode overrides to that scan's config only", async () => {
+  it("passes postProcess/colorMode as overrides for that scan only", async () => {
     const config = makeConfig({ postProcess: "document", scanColorMode: "color" });
     h = await harness({ config });
     expect(await post(h.base, "/scan?postProcess=none&colorMode=grayscale")).toBe(202);
     await settle();
     const args = h.dispatch.mock.calls[0][0];
-    expect(args.config.postProcess).toBe("none");
-    expect(args.config.scanColorMode).toBe("grayscale");
-    // Everything else still comes from the env config.
-    expect(args.config.outputDir).toBe(config.outputDir);
-    // The shared config is untouched, so the next scan gets the env defaults.
+    expect(args.overrides).toEqual({ postProcess: "none", scanColorMode: "grayscale" });
+    // The shared config goes through untouched, so the next scan gets the env values.
+    expect(args.config).toBe(config);
     expect(config.postProcess).toBe("document");
     expect(config.scanColorMode).toBe("color");
   });
@@ -175,8 +173,40 @@ describe("scan webhook wiring", () => {
     expect(await post(h.base)).toBe(202);
     await settle();
     const args = h.dispatch.mock.calls[0][0];
-    expect(args.config.postProcess).toBe("document");
-    expect(args.config.scanColorMode).toBe("auto");
+    expect(args.overrides).toEqual({ postProcess: "document", scanColorMode: "auto" });
+  });
+
+  it("falls back to the per-format settings for the request's format first", async () => {
+    h = await harness({
+      config: makeConfig({
+        scanFormat: "pdf",
+        postProcess: "none",
+        scanColorMode: "color",
+        perFormat: {
+          pdf: { postProcess: "document", scanColorMode: "auto" },
+          jpg: { scanColorMode: "grayscale" },
+        },
+      }),
+    });
+    expect(await post(h.base)).toBe(202);
+    await settle();
+    expect(h.dispatch.mock.calls[0][0].overrides).toEqual({
+      postProcess: "document",
+      scanColorMode: "auto",
+    });
+    expect(await post(h.base, "/scan?format=jpg")).toBe(202);
+    await settle();
+    expect(h.dispatch.mock.calls[1][0].overrides).toEqual({
+      postProcess: "none",
+      scanColorMode: "grayscale",
+    });
+    // The query outranks the per-format setting.
+    expect(await post(h.base, "/scan?format=jpg&colorMode=color")).toBe(202);
+    await settle();
+    expect(h.dispatch.mock.calls[2][0].overrides).toEqual({
+      postProcess: "none",
+      scanColorMode: "color",
+    });
   });
 
   it("logs the effective settings on acceptance", async () => {

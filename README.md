@@ -141,7 +141,8 @@ is a plain 404. Every request must carry the token as a bearer
 header. All query parameters are optional: `format` (`jpg`/`pdf`) and `sides`
 (`simplex`/`duplex`) default to `SCAN_FORMAT` / `SCAN_SIDES`, exactly like `scan:now`, and
 `postProcess` (`none`/`document`) and `colorMode` (`color`/`grayscale`/`auto`) override
-`POST_PROCESS` / `SCAN_COLOR_MODE` for that scan only:
+`POST_PROCESS` / `SCAN_COLOR_MODE` (and their [per-format settings](#per-format-settings))
+for that scan only:
 
     curl -X POST -H "Authorization: Bearer $SCAN_TRIGGER_TOKEN" \
       "http://<host>:3000/scan?format=pdf&sides=simplex&postProcess=none"
@@ -240,6 +241,17 @@ Each setting's **Scope** column shows which printers it affects: `All`, `Panel` 
 | `ESCI2_TIMEOUT_MS`         | ESC/I-2      | `60000`  | ms to wait for each printer reply during an ESC/I-2 scan, and for a busy or warming-up printer to get ready, before aborting. Raise it if a slow Wi-Fi printer times out while warming up.                                                             |
 
 </details>
+
+### Per-format settings
+
+Four settings can differ between PDF and JPG scans, for example small greyscale PDFs for documents and high-resolution colour JPGs for photos. Add `_PDF` or `_JPG` to the variable name; an unset one falls back to the variable without the suffix. The format is the one the scan produces, whether it came from the panel, `PREVIEW_ACTION`, `SCAN_FORMAT` or the webhook's `format`.
+
+| Setting           | PDF scans             | JPG scans             |
+| ----------------- | --------------------- | --------------------- |
+| `SCAN_RESOLUTION` | `SCAN_RESOLUTION_PDF` | `SCAN_RESOLUTION_JPG` |
+| `SCAN_COLOR_MODE` | `SCAN_COLOR_MODE_PDF` | `SCAN_COLOR_MODE_JPG` |
+| `JPEG_QUALITY`    | `JPEG_QUALITY_PDF`    | `JPEG_QUALITY_JPG`    |
+| `POST_PROCESS`    | `POST_PROCESS_PDF`    | `POST_PROCESS_JPG`    |
 
 ### Verifying the printer's TLS certificate
 
