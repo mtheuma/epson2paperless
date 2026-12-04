@@ -1,4 +1,11 @@
-import { isPaperlessEnabled, resolveGrayscaleConversion, type Config } from "./config.js";
+import {
+  describePerFormatSettings,
+  effectiveScanSettings,
+  isPaperlessEnabled,
+  resolveGrayscaleConversion,
+  type Config,
+  type ScanSettings,
+} from "./config.js";
 import { setTimeout as delay } from "node:timers/promises";
 import { createLogger } from "./logger.js";
 import { createPrinterTarget, getLocalIpForTarget, type PrinterTarget } from "./network.js";
@@ -68,6 +75,8 @@ export function logStartupBanner(config: Config, modeMessage: string): void {
     );
   }
   log.info(`JPEG quality: ${config.jpegQuality}`);
+  const perFormat = describePerFormatSettings(config);
+  if (perFormat.length > 0) log.info(`Per-format settings: ${perFormat.join(", ")}`);
 }
 
 export async function startPrinterDiscovery(
@@ -526,9 +535,8 @@ export interface ScanWebhookDeps {
  * undefined when SCAN_TRIGGER_TOKEN is unset, which leaves the health server
  * as a pure read-only probe. The scan runs exactly as `scan:now` does: no
  * panel, so format/sides come from the request (defaulting to SCAN_FORMAT /
- * SCAN_SIDES), postProcess/colorMode may override POST_PROCESS /
- * SCAN_COLOR_MODE for this scan only, no PID hint, printer address from the
- * resolved target.
+ * SCAN_SIDES), postProcess/colorMode may override the configured settings for
+ * this scan only, no PID hint, printer address from the resolved target.
  */
 export function buildScanTriggerOptions(deps: ScanWebhookDeps): ScanTriggerOptions | undefined {
   const { config, target, admission } = deps;
@@ -540,8 +548,10 @@ export function buildScanTriggerOptions(deps: ScanWebhookDeps): ScanTriggerOptio
     defaults: {
       scanFormat: config.scanFormat,
       scanSides: config.scanSides,
-      postProcess: config.postProcess,
-      scanColorMode: config.scanColorMode,
+      // What a request that names no postProcess / colorMode gets: the
+      // per-format setting for its format, else the global one — the same
+      // answer a panel scan of that format would get.
+      settingsFor: (format) => effectiveScanSettings(config, format),
     },
     isBusy: () => admission.isBusy(),
     onScan: (request, peerAddress) => {
@@ -560,9 +570,9 @@ export function buildScanTriggerOptions(deps: ScanWebhookDeps): ScanTriggerOptio
       const scan = (async () => {
         const printerIp = await target.target();
         await dispatch({
-          // Per-scan overrides go on a copy: the shared config must keep the
-          // env values for the next panel or webhook scan.
-          config: { ...config, postProcess: request.postProcess, scanColorMode: request.colorMode },
+          config,
+          // For this scan only; they outrank the per-format and global settings.
+          overrides: { postProcess: request.postProcess, scanColorMode: request.colorMode },
           duplex: request.sides === "duplex",
           action: request.format,
           paperless: buildPaperlessOptions(config),
@@ -606,6 +616,11 @@ export interface DispatchArgs {
   config: Config;
   duplex: boolean;
   action: "jpg" | "pdf";
+  /**
+   * Settings for this scan only (the POST /scan query). They outrank the
+   * per-format and global settings; see effectiveScanSettings.
+   */
+  overrides?: Partial<ScanSettings>;
   paperless: PaperlessUploadOptions | undefined;
   productName: string | null;
   printerIp?: string;
@@ -625,6 +640,14 @@ export async function dispatchScanSession(args: DispatchArgs): Promise<void> {
   // IP can't diverge between detectVariant and the scanner it dispatches to.
   const printerIp = args.printerIp ?? args.config.printerIp;
   if (!printerIp) throw new Error("No printer address: pass a peer or set PRINTER_IP");
+  // Resolved once, by output format, for every trigger path: panel, Preview
+  // override, webhook and the SCAN_FORMAT fallback all arrive here.
+  const settings = effectiveScanSettings(args.config, args.action, args.overrides);
+  log.info(
+    `Scan settings (${args.action}): resolution=${settings.scanResolution ?? "model default"}, ` +
+      `colorMode=${settings.scanColorMode}, jpegQuality=${settings.jpegQuality}, ` +
+      `postProcess=${settings.postProcess}`,
+  );
   const variant: Variant = await detectVariant({
     printerIp,
     port: 1865,
@@ -654,11 +677,11 @@ export async function dispatchScanSession(args: DispatchArgs): Promise<void> {
       tempDir: args.config.tempDir,
       duplex: args.duplex,
       action: args.action,
-      postProcess: args.config.postProcess,
-      jpegQuality: args.config.jpegQuality,
+      postProcess: settings.postProcess,
+      jpegQuality: settings.jpegQuality,
       whitePoint: args.config.printerWhitePoint,
-      resolution: args.config.scanResolution,
-      colorMode: args.config.scanColorMode,
+      resolution: settings.scanResolution,
+      colorMode: settings.scanColorMode,
       timeoutMs: args.config.esci2TimeoutMs,
       paperless: args.paperless,
       printerCertFingerprint: args.config.printerCertFingerprint,
@@ -679,11 +702,11 @@ export async function dispatchScanSession(args: DispatchArgs): Promise<void> {
       tempDir: args.config.tempDir,
       duplex: args.duplex,
       action: args.action,
-      postProcess: args.config.postProcess,
-      jpegQuality: args.config.jpegQuality,
+      postProcess: settings.postProcess,
+      jpegQuality: settings.jpegQuality,
       whitePoint: args.config.printerWhitePoint,
-      resolution: args.config.scanResolution,
-      colorMode: args.config.scanColorMode,
+      resolution: settings.scanResolution,
+      colorMode: settings.scanColorMode,
       timeoutMs: args.config.esci2TimeoutMs,
       paperless: args.paperless,
       onSessionEnd: args.onSessionEnd,
@@ -697,7 +720,7 @@ export async function dispatchScanSession(args: DispatchArgs): Promise<void> {
   // entirely a post-processing concern (wireGrayscaleSupported: false).
   // Gate the announcement on the resolved value itself — not a re-derived
   // condition — so the log can never drift from the behaviour it describes.
-  const grayscaleConversion = resolveGrayscaleConversion(args.config.scanColorMode, false);
+  const grayscaleConversion = resolveGrayscaleConversion(settings.scanColorMode, false);
   if (grayscaleConversion === "force") {
     log.info(
       "SCAN_COLOR_MODE=grayscale: the legacy ESC/I wire has no greyscale request — " +
@@ -713,10 +736,10 @@ export async function dispatchScanSession(args: DispatchArgs): Promise<void> {
     duplex: args.duplex,
     forcedSource: args.config.esciForceSource ?? null,
     format: args.action,
-    jpegQuality: args.config.jpegQuality,
-    resolution: args.config.scanResolution,
+    jpegQuality: settings.jpegQuality,
+    resolution: settings.scanResolution,
     whitePoint: args.config.printerWhitePoint,
-    postProcess: args.config.postProcess,
+    postProcess: settings.postProcess,
     grayscaleConversion,
     paperless: args.paperless,
     diagnoseProtocol: args.config.diagnoseProtocol,

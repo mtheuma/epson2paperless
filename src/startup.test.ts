@@ -17,6 +17,7 @@ vi.mock("./job-control.js", () => ({
 }));
 
 import {
+  buildDaemonPushScanCallback,
   buildPushScanServerOptions,
   dispatchScanSession,
   resolveScanDispatch,
@@ -1229,5 +1230,139 @@ describe("observed-peer propagation (DS-575W button scan, hostname mode)", () =>
         productName: PID_DS575W,
       }),
     ).rejects.toThrow(/No printer address/);
+  });
+});
+
+describe("per-format settings reach the scanner (#261)", () => {
+  // PDFs small, JPEGs high quality: every setting differs between the formats
+  // and from the global value, so a wrong source shows up in any of the four.
+  const perFormatConfig = (overrides: Parameters<typeof makeConfig>[0] = {}) =>
+    makeConfig({
+      scanResolution: 300,
+      scanColorMode: "color",
+      jpegQuality: 90,
+      postProcess: "none",
+      perFormat: {
+        pdf: {
+          scanResolution: 200,
+          scanColorMode: "auto",
+          jpegQuality: 70,
+          postProcess: "document",
+        },
+        jpg: { scanResolution: 600, scanColorMode: "grayscale", jpegQuality: 95 },
+      },
+      ...overrides,
+    });
+  const PDF = { resolution: 200, colorMode: "auto", jpegQuality: 70, postProcess: "document" };
+  const JPG = { resolution: 600, colorMode: "grayscale", jpegQuality: 95, postProcess: "none" };
+
+  beforeEach(() => {
+    detectVariantMock.mockReset();
+    runEsci2ScanMock.mockReset().mockResolvedValue(undefined);
+    runEsci2ScanOverPlainMock.mockReset().mockResolvedValue(undefined);
+    runEsciScanMock.mockReset().mockResolvedValue(undefined);
+  });
+
+  const base = { duplex: false, paperless: undefined, productName: null } as const;
+
+  it.each([
+    ["esci2", runEsci2ScanMock],
+    ["esci2-plain", runEsci2ScanOverPlainMock],
+  ] as const)("%s: picks the settings for the scan's output format", async (variant, mock) => {
+    detectVariantMock.mockResolvedValue(variant);
+    const config = perFormatConfig({ printerProtocol: variant });
+    await dispatchScanSession({ ...base, config, action: "pdf" });
+    await dispatchScanSession({ ...base, config, action: "jpg" });
+    expect(mock.mock.calls[0][0]).toMatchObject(PDF);
+    expect(mock.mock.calls[1][0]).toMatchObject(JPG);
+  });
+
+  it("legacy ESC/I: picks the settings for the scan's output format", async () => {
+    detectVariantMock.mockResolvedValue("esci");
+    const config = perFormatConfig({ printerProtocol: "esci" });
+    await dispatchScanSession({ ...base, config, action: "pdf" });
+    await dispatchScanSession({ ...base, config, action: "jpg" });
+    expect(runEsciScanMock.mock.calls[0][0]).toMatchObject({
+      resolution: 200,
+      jpegQuality: 70,
+      postProcess: "document",
+      grayscaleConversion: "auto",
+    });
+    expect(runEsciScanMock.mock.calls[1][0]).toMatchObject({
+      resolution: 600,
+      jpegQuality: 95,
+      postProcess: "none",
+      grayscaleConversion: "force",
+    });
+  });
+
+  it("a per-scan override outranks the per-format setting", async () => {
+    detectVariantMock.mockResolvedValue("esci2");
+    await dispatchScanSession({
+      ...base,
+      config: perFormatConfig({ printerProtocol: "esci2" }),
+      action: "pdf",
+      overrides: { scanColorMode: "color", postProcess: "none" },
+    });
+    expect(runEsci2ScanMock.mock.calls[0][0]).toMatchObject({
+      ...PDF,
+      colorMode: "color",
+      postProcess: "none",
+    });
+  });
+
+  it("logs the effective settings at scan start", async () => {
+    detectVariantMock.mockResolvedValue("esci2");
+    const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
+    try {
+      await dispatchScanSession({
+        ...base,
+        config: perFormatConfig({ printerProtocol: "esci2" }),
+        action: "jpg",
+      });
+      const lines = logSpy.mock.calls.map((call) => String(call[0]));
+      expect(lines.some((l) => l.includes("Scan settings (jpg): resolution=600"))).toBe(true);
+    } finally {
+      logSpy.mockRestore();
+    }
+  });
+
+  describe("by trigger path", () => {
+    const admission = { commit: () => {}, release: () => {} };
+    const panel = (overrides: Partial<PushScanInfo>): PushScanInfo => ({
+      pushScanId: "02",
+      jobNumber: null,
+      productName: "PID 11D1",
+      ipAddress: "C0A8013A",
+      duplex: false,
+      action: "pdf",
+      protocolVersion: "2.00",
+      ...overrides,
+    });
+    const settle = () => new Promise((r) => setImmediate(r));
+
+    async function trigger(config: ReturnType<typeof makeConfig>, info: PushScanInfo) {
+      detectVariantMock.mockResolvedValue("esci2");
+      buildDaemonPushScanCallback({ config, admission })(info, "192.0.2.5");
+      await settle();
+      return runEsci2ScanMock.mock.calls[0][0];
+    }
+
+    it("panel choice: Save as PDF and Save as JPEG get their own settings", async () => {
+      const config = perFormatConfig({ printerProtocol: "esci2" });
+      expect(await trigger(config, panel({ action: "pdf" }))).toMatchObject(PDF);
+      runEsci2ScanMock.mockClear();
+      expect(await trigger(config, panel({ action: "jpg" }))).toMatchObject(JPG);
+    });
+
+    it("Preview: follows the format PREVIEW_ACTION maps it to", async () => {
+      const config = perFormatConfig({ printerProtocol: "esci2", previewAction: "jpg" });
+      expect(await trigger(config, panel({ action: "preview" }))).toMatchObject(JPG);
+    });
+
+    it("no panel choice: follows SCAN_FORMAT", async () => {
+      const config = perFormatConfig({ printerProtocol: "esci2", scanFormat: "jpg" });
+      expect(await trigger(config, FF680W_JOB_NUMBER_INFO)).toMatchObject(JPG);
+    });
   });
 });
