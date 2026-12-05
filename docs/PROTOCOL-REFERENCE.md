@@ -430,7 +430,7 @@ A dash is hardware without that source or sides. The ET-2950, ET-2750, ET-2810 /
 
 ## Scan resolution and JPEG quality
 
-`SCAN_RESOLUTION` (50–1200 DPI, optional) and `JPEG_QUALITY` (1–100, default 90) are validated once in `src/config.ts`. On ESC/I-2 both are resolved per session against what the printer's CAPA reply advertises. On legacy ESC/I neither can be chosen per scan ([below](#legacy-esci-fallback-only)).
+`SCAN_RESOLUTION` (50–1200 DPI, optional) and `JPEG_QUALITY` (1–100, default 90) are validated once in `src/config.ts`. Each also has a per-format setting (`_PDF` / `_JPG`) that takes its place for scans of that output format; `effectiveScanSettings` picks the value before the session starts, so everything below applies to whichever one a scan ends up with. On ESC/I-2 both are resolved per session against what the printer's CAPA reply advertises. On legacy ESC/I neither can be chosen per scan ([below](#legacy-esci-fallback-only)).
 
 ### CAPA-advertised resolution and quality lists
 
@@ -475,7 +475,7 @@ Each ESC/I-2 model override lists `verifiedWireDpis`: the wire DPIs backed by a 
 
 ### PARA rejection
 
-Any `#par` reply other than `OK` fails the `PARA` state, with no automatic retry at another DPI. When the wire DPI is outside the model's `verifiedWireDpis`, whether it came from an explicit `SCAN_RESOLUTION` or the dialect's own unverified default, the error names that DPI and suggests unsetting `SCAN_RESOLUTION` (if it was set) or reporting the outcome on issue #81.
+Any `#par` reply other than `OK` fails the `PARA` state, with no automatic retry at another DPI. When the wire DPI is outside the model's `verifiedWireDpis`, whether it came from an explicit `SCAN_RESOLUTION` or the dialect's own unverified default, the error names that DPI and suggests removing the resolution setting (`SCAN_RESOLUTION` or its `_PDF` / `_JPG` variant, if one was set) or reporting the outcome on issue #81.
 
 ### Legacy ESC/I: fallback-only
 

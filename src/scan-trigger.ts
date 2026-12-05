@@ -5,9 +5,15 @@
 // routing lives in health.ts and the scan dispatch in index.ts, so this file
 // can be unit-tested without a listener.
 import { timingSafeEqual } from "node:crypto";
-import { POST_PROCESS_VALUES, SCAN_COLOR_MODE_VALUES, type Config } from "./config.js";
+import {
+  POST_PROCESS_VALUES,
+  SCAN_COLOR_MODE_VALUES,
+  type Config,
+  type ScanFormat,
+  type ScanSettings,
+} from "./config.js";
 
-export type ScanFormat = "jpg" | "pdf";
+export type { ScanFormat };
 export type ScanSides = "simplex" | "duplex";
 export type ScanPostProcess = Config["postProcess"];
 export type ScanColorMode = Config["scanColorMode"];
@@ -22,8 +28,12 @@ export interface ScanTriggerRequest {
 export interface ScanTriggerDefaults {
   scanFormat: ScanFormat;
   scanSides: ScanSides;
-  postProcess: ScanPostProcess;
-  scanColorMode: ScanColorMode;
+  /**
+   * The configured post-processing and colour mode for a scan of `format`
+   * (per-format setting, else global), used for whichever the query omits.
+   * A function because the answer depends on the request's own format.
+   */
+  settingsFor: (format: ScanFormat) => Pick<ScanSettings, "postProcess" | "scanColorMode">;
 }
 
 const FORMATS: readonly ScanFormat[] = ["jpg", "pdf"];
@@ -49,9 +59,10 @@ export function authorize(authHeader: string | undefined, token: string): boolea
 /**
  * Resolves `format`, `sides`, `postProcess` and `colorMode` from the query
  * string, falling back to `SCAN_FORMAT` / `SCAN_SIDES` (the panel-less
- * defaults, exactly as `scan:now` uses them) and `POST_PROCESS` /
- * `SCAN_COLOR_MODE`. Unknown keys are ignored; a present-but-invalid value
- * (including the empty string) is an error rather than a silent fallback.
+ * defaults, exactly as `scan:now` uses them) and to the configured
+ * post-processing and colour mode for the resolved format. Unknown keys are
+ * ignored; a present-but-invalid value (including the empty string) is an
+ * error rather than a silent fallback.
  */
 export function parseScanParams(
   query: URLSearchParams,
@@ -61,9 +72,10 @@ export function parseScanParams(
   if (typeof format === "object") return format;
   const sides = pick(query, "sides", SIDES, defaults.scanSides);
   if (typeof sides === "object") return sides;
-  const postProcess = pick(query, "postProcess", POST_PROCESS_VALUES, defaults.postProcess);
+  const configured = defaults.settingsFor(format);
+  const postProcess = pick(query, "postProcess", POST_PROCESS_VALUES, configured.postProcess);
   if (typeof postProcess === "object") return postProcess;
-  const colorMode = pick(query, "colorMode", SCAN_COLOR_MODE_VALUES, defaults.scanColorMode);
+  const colorMode = pick(query, "colorMode", SCAN_COLOR_MODE_VALUES, configured.scanColorMode);
   if (typeof colorMode === "object") return colorMode;
   return { format, sides, postProcess, colorMode };
 }

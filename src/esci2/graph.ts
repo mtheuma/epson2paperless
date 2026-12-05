@@ -750,7 +750,7 @@ function buildParaSend(ctx: Esci2Ctx): Buffer[] {
   // the setting being ignored.
   if (ctx.colorMode === "grayscale" && !supportsWireGrayscale(ctx.entry)) {
     log.info(
-      `SCAN_COLOR_MODE=grayscale: ${ctx.entry!.displayName} has no greyscale ` +
+      `Greyscale requested: ${ctx.entry!.displayName} has no greyscale ` +
         "wire support — scanning in colour and converting to greyscale host-side.",
     );
   }
@@ -769,13 +769,14 @@ function buildParaSend(ctx: Esci2Ctx): Buffer[] {
   ctx.wireDpi = sel.wireDpi;
   ctx.downsampleToDpi = sel.downsampleToDpi;
   if (sel.cappedFrom !== undefined) {
-    // Explicit requests name the env var the user set; the pinned default
+    // Explicit requests say a target was set, without naming a variable (it
+    // may be SCAN_RESOLUTION or a per-format variant); the pinned default
     // isn't something the user chose, so don't imply they configured it —
     // name the model's own ceiling instead (the warn below already makes
     // this same explicit/default distinction).
     const message =
       ctx.resolution !== undefined
-        ? `SCAN_RESOLUTION=${sel.cappedFrom} exceeds this model's maximum — scanning at ${sel.wireDpi} DPI`
+        ? `Target resolution ${sel.cappedFrom} DPI exceeds this model's maximum — scanning at ${sel.wireDpi} DPI`
         : `${ctx.entry!.displayName}'s ${paraSource} maximum is ${sel.wireDpi} DPI, below the ${sel.cappedFrom} DPI pinned default — scanning at ${sel.wireDpi} DPI`;
     log.info(message);
   }
@@ -1064,8 +1065,8 @@ g.state(
       // SCAN_RESOLUTION (a session can land on an unverified DPI via the
       // dialect's own pinned default too). A verified wire DPI points
       // elsewhere, so the hint would be actively misleading there. The
-      // wording itself still branches on explicit vs. default: "remove
-      // SCAN_RESOLUTION" is only actionable advice when the user actually
+      // wording itself still branches on explicit vs. default: "remove the
+      // resolution setting" is only actionable advice when the user actually
       // set it — a default scan on a model with an unverified pinned DPI
       // (e.g. a fresh entry with verifiedWireDpis: []) has nothing to
       // remove, so that scan just invites a report.
@@ -1080,7 +1081,8 @@ g.state(
           ? ""
           : ctx.resolution !== undefined
             ? ` Requested wire DPI was ${ctx.wireDpi}; this model may not accept it — ` +
-              `remove SCAN_RESOLUTION or report the result (issue #81).`
+              `remove the resolution setting (SCAN_RESOLUTION or its _PDF / _JPG variant) ` +
+              `or report the result (issue #81).`
             : ` This model may not accept wire DPI ${ctx.wireDpi} — please report the result (issue #81).`;
       return { error: new Error(`PARA rejected by printer (#par${par ?? "?"}).${hint}`) };
     }

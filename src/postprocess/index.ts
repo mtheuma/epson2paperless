@@ -159,10 +159,10 @@ export async function postProcessTempPages(
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       // Under "force" the kept original is a COLOUR page shipping against an
-      // explicit SCAN_COLOR_MODE=grayscale — the one signal the user gets.
+      // explicit greyscale colour mode — the one signal the user gets.
       const kept =
         conversion === "force"
-          ? "keeping original in colour despite SCAN_COLOR_MODE=grayscale"
+          ? "keeping original in colour despite the greyscale colour mode"
           : "keeping original";
       // The kept page ships at wire resolution instead of the requested
       // SCAN_RESOLUTION target when a downsample was pending — append that

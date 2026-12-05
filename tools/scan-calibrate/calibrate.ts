@@ -54,8 +54,11 @@ async function main(): Promise<void> {
   if (!file) {
     console.error("usage: npm run scan:calibrate -- <scan-of-a-blank-white-sheet.jpg|pdf>");
     console.error("");
-    console.error("Scan one sheet of ordinary white paper with SCAN_COLOR_MODE unset and");
-    console.error("POST_PROCESS=none, so the file holds the scanner's own output.");
+    console.error("Scan one sheet of ordinary white paper in colour with no post-processing,");
+    console.error("so the file holds the scanner's own output: colour mode 'color' and");
+    console.error("POST_PROCESS 'none' for the format you scan to. A SCAN_COLOR_MODE_PDF /");
+    console.error("_JPG or POST_PROCESS_PDF / _JPG setting for that format takes precedence");
+    console.error("over SCAN_COLOR_MODE / POST_PROCESS.");
     process.exitCode = 1;
     return;
   }
@@ -74,7 +77,8 @@ async function main(): Promise<void> {
   if (sourceChannels === 1) {
     console.error(
       "That scan is single-channel greyscale, so it carries no colour cast to measure.\n" +
-        "Re-scan in colour (SCAN_COLOR_MODE unset or 'color').",
+        "Re-scan in colour: SCAN_COLOR_MODE, and SCAN_COLOR_MODE_PDF / _JPG for the\n" +
+        "format you scan to, each unset or 'color' (not 'grayscale' or 'auto').",
     );
     process.exitCode = 1;
     return;

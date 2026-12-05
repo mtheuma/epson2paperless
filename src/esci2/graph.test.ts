@@ -477,7 +477,7 @@ describe("esci2Graph T24 — MODE_SWITCH / POST_MODE_STAT / PARA / TRDT / IMG_ME
 
   // makeCtx's default entry (ET-4950) seeds verifiedWireDpis: [300].
 
-  it("PARA rejects a non-OK #par token with an actionable error naming the wire DPI and inviting removal of SCAN_RESOLUTION when it was set explicitly and the resulting wire DPI is unverified", () => {
+  it("PARA rejects a non-OK #par token with an actionable error naming the wire DPI and inviting removal of the resolution setting when it was set explicitly and the resulting wire DPI is unverified", () => {
     const state = esci2Graph.states.PARA;
     if (state.kind !== "decision") return;
     // 100 is CAPA-advertised on the ET-4950 but outside its verifiedWireDpis
@@ -489,10 +489,10 @@ describe("esci2Graph T24 — MODE_SWITCH / POST_MODE_STAT / PARA / TRDT / IMG_ME
     if (!("error" in result)) return;
     expect(result.error.message).toMatch(/PARA rejected/);
     expect(result.error.message).toMatch(/100/);
-    expect(result.error.message).toMatch(/SCAN_RESOLUTION/);
+    expect(result.error.message).toMatch(/remove the resolution setting/);
   });
 
-  it("PARA rejection still includes a hint on an unverified wire DPI even when resolution was left at the dialect default (the real suspect is the wire DPI, not how it was set) — but drops the 'remove SCAN_RESOLUTION' clause since nothing was set to remove", () => {
+  it("PARA rejection still includes a hint on an unverified wire DPI even when resolution was left at the dialect default (the real suspect is the wire DPI, not how it was set) — but drops the 'remove the resolution setting' clause since nothing was set to remove", () => {
     const state = esci2Graph.states.PARA;
     if (state.kind !== "decision") return;
     const ctx = makeCtx({ resolution: undefined, wireDpi: 100 });
@@ -890,7 +890,7 @@ describe("esci2Graph buildParaSend — wire DPI selection + JPEG quality clamp (
       expect(over.ctx.downsampleToDpi).toBeUndefined();
       expect(infoSpy).toHaveBeenCalled();
       const message = String(infoSpy.mock.calls[infoSpy.mock.calls.length - 1][0]);
-      expect(message).toContain("SCAN_RESOLUTION=600 exceeds this model's maximum");
+      expect(message).toContain("Target resolution 600 DPI exceeds this model's maximum");
     } finally {
       infoSpy.mockRestore();
     }

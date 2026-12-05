@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach } from "vitest";
+import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import { writeFileSync, mkdtempSync, rmSync } from "node:fs";
 import path from "node:path";
 import os from "node:os";
@@ -7,8 +7,11 @@ import {
   isPaperlessEnabled,
   resolveWireColorMode,
   resolveGrayscaleConversion,
+  effectiveScanSettings,
+  describePerFormatSettings,
   DEFAULT_JPEG_QUALITY,
 } from "./config.js";
+import { makeConfig } from "./test-support/make-config.js";
 import { buildPaperlessOptions } from "./startup.js";
 
 describe("loadConfig", () => {
@@ -794,6 +797,10 @@ describe("SCAN_TRIGGER_TOKEN", () => {
     }
     process.env.PRINTER_IP = "192.0.2.5";
   });
+  // The last case sets a blank token; don't leave it for later describes.
+  afterEach(() => {
+    delete process.env.SCAN_TRIGGER_TOKEN;
+  });
 
   it("is undefined when unset (webhook disabled)", () => {
     expect(loadConfig().scanTriggerToken).toBeUndefined();
@@ -812,5 +819,163 @@ describe("SCAN_TRIGGER_TOKEN", () => {
   it("rejects a whitespace-only token as a misconfiguration", () => {
     process.env.SCAN_TRIGGER_TOKEN = "   ";
     expect(() => loadConfig()).toThrow();
+  });
+});
+
+describe("per-format settings (#261)", () => {
+  const VARS = ["SCAN_RESOLUTION", "SCAN_COLOR_MODE", "JPEG_QUALITY", "POST_PROCESS"];
+
+  beforeEach(() => {
+    delete process.env.PRINTER_HOSTNAME;
+    process.env.PRINTER_IP = "192.0.2.58";
+    for (const name of VARS) {
+      delete process.env[name];
+      delete process.env[`${name}_PDF`];
+      delete process.env[`${name}_JPG`];
+    }
+  });
+
+  it("leaves every per-format setting unset by default", () => {
+    expect(loadConfig().perFormat).toEqual({ pdf: {}, jpg: {} });
+  });
+
+  it("reads the _PDF and _JPG variants of all four settings", () => {
+    process.env.SCAN_RESOLUTION_PDF = "200";
+    process.env.SCAN_COLOR_MODE_PDF = "auto";
+    process.env.JPEG_QUALITY_PDF = "70";
+    process.env.POST_PROCESS_PDF = "document";
+    process.env.SCAN_RESOLUTION_JPG = "600";
+    process.env.SCAN_COLOR_MODE_JPG = "color";
+    process.env.JPEG_QUALITY_JPG = "95";
+    process.env.POST_PROCESS_JPG = "none";
+    expect(loadConfig().perFormat).toEqual({
+      pdf: { scanResolution: 200, scanColorMode: "auto", jpegQuality: 70, postProcess: "document" },
+      jpg: { scanResolution: 600, scanColorMode: "color", jpegQuality: 95, postProcess: "none" },
+    });
+  });
+
+  it("treats an empty variant as unset", () => {
+    process.env.SCAN_RESOLUTION_PDF = "";
+    expect(loadConfig().perFormat.pdf.scanResolution).toBeUndefined();
+  });
+
+  it("holds each variant to the global variable's rule, naming the variable", () => {
+    process.env.SCAN_RESOLUTION_JPG = "1201";
+    expect(() => loadConfig()).toThrow(/SCAN_RESOLUTION_JPG/);
+    delete process.env.SCAN_RESOLUTION_JPG;
+
+    process.env.SCAN_RESOLUTION_PDF = "49";
+    expect(() => loadConfig()).toThrow(/SCAN_RESOLUTION_PDF/);
+    delete process.env.SCAN_RESOLUTION_PDF;
+
+    for (const [name, bad] of [
+      ["SCAN_RESOLUTION_JPG", "abc"],
+      ["SCAN_RESOLUTION_JPG", "300.5"],
+      ["SCAN_RESOLUTION_PDF", "abc"],
+      ["JPEG_QUALITY_PDF", "0"],
+      ["JPEG_QUALITY_JPG", "101"],
+      ["JPEG_QUALITY_JPG", "high"],
+      ["SCAN_COLOR_MODE_PDF", "colour"],
+      ["POST_PROCESS_JPG", "sharpen"],
+    ]) {
+      process.env[name] = bad;
+      expect(() => loadConfig(), name).toThrow(new RegExp(`${name} must be`));
+      delete process.env[name];
+    }
+  });
+
+  it("names the global variable for a bad global value too", () => {
+    for (const [name, bad] of [
+      ["SCAN_RESOLUTION", "abc"],
+      ["SCAN_RESOLUTION", "300.5"],
+      ["JPEG_QUALITY", "0"],
+      ["SCAN_COLOR_MODE", "colour"],
+      ["POST_PROCESS", "sharpen"],
+    ]) {
+      process.env[name] = bad;
+      expect(() => loadConfig(), name).toThrow(new RegExp(`${name} must be`));
+      delete process.env[name];
+    }
+  });
+
+  it("gives every config its own per-format objects", () => {
+    const a = makeConfig();
+    const b = makeConfig();
+    expect(a.perFormat.pdf).not.toBe(b.perFormat.pdf);
+    expect(a.perFormat.jpg).not.toBe(b.perFormat.jpg);
+  });
+
+  describe("effectiveScanSettings", () => {
+    const globals = {
+      scanResolution: 300,
+      scanColorMode: "color",
+      jpegQuality: 90,
+      postProcess: "none",
+    } as const;
+
+    it("uses the global settings when no variant is set", () => {
+      const config = makeConfig(globals);
+      expect(effectiveScanSettings(config, "pdf")).toEqual(globals);
+      expect(effectiveScanSettings(config, "jpg")).toEqual(globals);
+    });
+
+    it("takes each setting from the scan's own format, independently", () => {
+      const config = makeConfig({
+        ...globals,
+        perFormat: {
+          pdf: { scanResolution: 200, scanColorMode: "auto", postProcess: "document" },
+          jpg: { scanResolution: 600, jpegQuality: 95 },
+        },
+      });
+      expect(effectiveScanSettings(config, "pdf")).toEqual({
+        scanResolution: 200,
+        scanColorMode: "auto",
+        jpegQuality: 90,
+        postProcess: "document",
+      });
+      expect(effectiveScanSettings(config, "jpg")).toEqual({
+        scanResolution: 600,
+        scanColorMode: "color",
+        jpegQuality: 95,
+        postProcess: "none",
+      });
+    });
+
+    it("keeps the model default resolution when neither level sets one", () => {
+      const config = makeConfig({ scanResolution: undefined });
+      expect(effectiveScanSettings(config, "pdf").scanResolution).toBeUndefined();
+    });
+
+    it("lets a per-scan override outrank the variant and the global", () => {
+      const config = makeConfig({
+        ...globals,
+        perFormat: { pdf: { scanColorMode: "auto", postProcess: "document" }, jpg: {} },
+      });
+      expect(effectiveScanSettings(config, "pdf", { scanColorMode: "grayscale" })).toEqual({
+        scanResolution: 300,
+        scanColorMode: "grayscale",
+        jpegQuality: 90,
+        postProcess: "document",
+      });
+    });
+
+    it("ignores an override that is explicitly undefined", () => {
+      const config = makeConfig({ ...globals, perFormat: { pdf: { jpegQuality: 70 }, jpg: {} } });
+      expect(effectiveScanSettings(config, "pdf", { jpegQuality: undefined }).jpegQuality).toBe(70);
+    });
+  });
+
+  it("describePerFormatSettings names only the variables that are set", () => {
+    expect(describePerFormatSettings(makeConfig())).toEqual([]);
+    expect(
+      describePerFormatSettings(
+        makeConfig({
+          perFormat: {
+            pdf: { scanResolution: 200, postProcess: "document" },
+            jpg: { jpegQuality: 95 },
+          },
+        }),
+      ),
+    ).toEqual(["SCAN_RESOLUTION_PDF=200", "POST_PROCESS_PDF=document", "JPEG_QUALITY_JPG=95"]);
   });
 });

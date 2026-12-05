@@ -164,7 +164,7 @@ export async function runEsciScan(
       }
       if (sel.cappedFrom !== undefined) {
         log.info(
-          `SCAN_RESOLUTION=${session.resolution} exceeds what this model delivers ` +
+          `Target resolution ${session.resolution} DPI exceeds what this model delivers ` +
             `(${delivered} DPI ${ctx.format}) — delivering ${delivered} DPI`,
         );
       }
