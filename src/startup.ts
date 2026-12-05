@@ -278,6 +278,20 @@ export function buildPushScanServerOptions(
           }
         };
 
+        // A TLS step that fails before anything is written is safe to try
+        // again. Under auto it may have landed straight behind a probe's
+        // dropped connection, before the printer had let go of it.
+        const runTlsStep = async (): Promise<void> => {
+          try {
+            await runStep(true);
+          } catch (err) {
+            if ((err as { beforeExchange?: unknown } | null)?.beforeExchange !== true) throw err;
+            log.info(`${printer} ${step} could not start over TLS — retrying once`, err);
+            await delay(JOB_CONTROL_TLS_RETRY_DELAY_MS);
+            await runStep(true);
+          }
+        };
+
         const overTls = await detectTls(probe);
         if (overTls && !confirmed) {
           // Job control over TLS is seen on the wire for the FF-680W (issue
@@ -292,38 +306,27 @@ export function buildPushScanServerOptions(
             skippedJobControl.add(info.productName);
             log.info(skipped);
           }
+        } else if (overTls) {
+          await runTlsStep();
         } else {
           try {
-            await runStep(overTls);
+            await runStep(false);
           } catch (err) {
-            const start = err as { beforeExchange?: unknown; noWelcome?: unknown } | null;
-            if (overTls) {
-              // Nothing was written, so a second attempt is safe. Under auto
-              // the first one may have landed straight behind the probe's
-              // dropped connection, before the printer had let go of it.
-              if (start?.beforeExchange !== true) throw err;
-              log.info(`${printer} ${step} could not start over TLS — retrying once`, err);
-              await delay(JOB_CONTROL_TLS_RETRY_DELAY_MS);
-              await runStep(true);
-            } else {
-              // A plain connection that got no welcome is what a TLS port
-              // looks like. If the probe missed it (a dropped handshake, or
-              // the short timeout), ask again with the full timeout.
-              const worthRetrying =
-                confirmed && start?.noWelcome === true && config.printerProtocol === "auto";
-              if (
-                !worthRetrying ||
-                !(await detectTls({
-                  ...probe,
-                  timeoutMs: JOB_CONTROL_TLS_REPROBE_MS,
-                  fresh: true,
-                }))
-              ) {
-                throw err;
-              }
-              log.info(`${printer} sent no welcome over plain TCP — retrying ${step} over TLS`);
-              await runStep(true);
+            // A plain connection that got no welcome is what a TLS port
+            // looks like. If the probe missed it (a dropped handshake, or
+            // the short timeout), ask again with the full timeout.
+            const worthRetrying =
+              confirmed &&
+              (err as { noWelcome?: unknown } | null)?.noWelcome === true &&
+              config.printerProtocol === "auto";
+            if (
+              !worthRetrying ||
+              !(await detectTls({ ...probe, timeoutMs: JOB_CONTROL_TLS_REPROBE_MS, fresh: true }))
+            ) {
+              throw err;
             }
+            log.info(`${printer} sent no welcome over plain TCP — retrying ${step} over TLS`);
+            await runTlsStep();
           }
         }
       } catch (err) {

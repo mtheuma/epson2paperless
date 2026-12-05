@@ -345,6 +345,24 @@ describe("buildPushScanServerOptions", () => {
       expect(runJobListCommitMock.mock.calls[1][0].tls).toBeDefined();
     });
 
+    it("retries the TLS step once after a re-probe, when it could not start", async () => {
+      // The TLS attempt lands straight behind the re-probe's dropped connection.
+      detectTlsMock.mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+      runJobListCommitMock.mockRejectedValueOnce(noWelcome()).mockRejectedValueOnce(
+        Object.assign(new Error("JOBW: TLS handshake failed: ECONNRESET"), {
+          beforeExchange: true,
+          noWelcome: false,
+        }),
+      );
+      const options = buildPushScanServerOptions(makeConfig(), undefined, NO_GATE);
+
+      await options.beforeResponse?.(jobList(FF680W_JOB_NUMBER_INFO));
+
+      expect(runJobListCommitMock).toHaveBeenCalledTimes(3);
+      expect(runJobListCommitMock.mock.calls[2][0].tls).toBeDefined();
+      expect(detectTlsMock).toHaveBeenCalledTimes(2);
+    });
+
     it("fails with the plain error when the fresh probe still says not TLS", async () => {
       runJobListCommitMock.mockRejectedValueOnce(noWelcome());
       const options = buildPushScanServerOptions(makeConfig(), undefined, NO_GATE);
