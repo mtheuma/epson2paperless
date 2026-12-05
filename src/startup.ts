@@ -170,6 +170,15 @@ function hasConfirmedJobControl(productName: string | null): boolean {
 export const JOB_LIST_HANDOFF_MS = 5000;
 
 /**
+ * TLS probe timeout ahead of a job-control step. The printer is waiting on
+ * the answer, and a TLS port completes its handshake in tens of milliseconds,
+ * so this is far shorter than the scan dispatch's probe. A printer that is
+ * slower than this is caught by the re-probe after a missed welcome.
+ */
+const JOB_CONTROL_TLS_PROBE_MS = 1000;
+const JOB_CONTROL_TLS_REPROBE_MS = 3000;
+
+/**
  * Options for the push-scan server on TCP 2968.
  *
  * `admission` is required, and `target` therefore takes an explicit
@@ -233,29 +242,60 @@ export function buildPushScanServerOptions(
       try {
         // Job control runs on the transport the scan session will use: a
         // printer that is TLS on 1865 sends its welcome only inside TLS.
-        const jobControl: JobControlOptions = { printerIp: targetIp };
-        const overTls = await detectTls({
+        const probe = {
           printerIp: targetIp,
           port: 1865,
           override: config.printerProtocol,
-          timeoutMs: 3000,
-        });
-        if (overTls) {
-          jobControl.tls = {
-            servername: String.fromCharCode(config.scanDestId),
-            certFingerprint: config.printerCertFingerprint,
-          };
-        }
-        const transport = overTls ? "TLS" : "TCP";
-        if (step === "JOBW") {
-          log.debug(`${printer} JobList received — committing dummy job over ${transport}/1865`);
-          await runJobListCommit(jobControl);
+          timeoutMs: JOB_CONTROL_TLS_PROBE_MS,
+        };
+        const runStep = async (overTls: boolean): Promise<void> => {
+          const jobControl: JobControlOptions = { printerIp: targetIp };
+          if (overTls) {
+            jobControl.tls = {
+              servername: String.fromCharCode(config.scanDestId),
+              certFingerprint: config.printerCertFingerprint,
+            };
+          }
+          const transport = overTls ? "TLS" : "TCP";
+          if (step === "JOBW") {
+            log.debug(`${printer} JobList received — committing dummy job over ${transport}/1865`);
+            await runJobListCommit(jobControl);
+          } else {
+            log.debug(
+              `${printer} PushScan (JobNumberIn=${info.jobNumber}) received — ` +
+                `reading selected job over ${transport}/1865`,
+            );
+            await runJobNumberCommit(jobControl);
+          }
+        };
+
+        const overTls = await detectTls(probe);
+        if (overTls && !confirmed) {
+          // Job control over TLS is confirmed on the wire for the FF-680W
+          // only (issue #260). For a printer whose job control is merely
+          // inferred, the plain attempt never got a welcome from a TLS port,
+          // so the scan has always carried on without it; keep that, without
+          // sending an untested write to it.
+          log.debug(`${printer} ${step} skipped — port 1865 is TLS and job control is inferred`);
         } else {
-          log.debug(
-            `${printer} PushScan (JobNumberIn=${info.jobNumber}) received — ` +
-              `reading selected job over ${transport}/1865`,
-          );
-          await runJobNumberCommit(jobControl);
+          try {
+            await runStep(overTls);
+          } catch (err) {
+            // A plain connection that got no welcome is what a TLS port looks
+            // like. If the probe missed it (a dropped handshake, or the short
+            // timeout), ask again with the full timeout before giving up.
+            const missedWelcome = (err as { noWelcome?: unknown } | null)?.noWelcome === true;
+            const worthRetrying =
+              confirmed && !overTls && missedWelcome && config.printerProtocol === "auto";
+            if (
+              !worthRetrying ||
+              !(await detectTls({ ...probe, timeoutMs: JOB_CONTROL_TLS_REPROBE_MS, fresh: true }))
+            ) {
+              throw err;
+            }
+            log.info(`${printer} sent no welcome over plain TCP — retrying ${step} over TLS`);
+            await runStep(true);
+          }
         }
       } catch (err) {
         if (confirmed) throw err;

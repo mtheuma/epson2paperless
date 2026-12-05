@@ -287,11 +287,108 @@ describe("buildPushScanServerOptions", () => {
       printerIp: "203.0.113.25",
       port: 1865,
       override: "auto",
-      timeoutMs: 3000,
+      timeoutMs: 1000,
     });
     expect(runJobListCommitMock).toHaveBeenCalledWith({
       printerIp: "203.0.113.25",
       tls: { servername: "\x02", certFingerprint: undefined },
+    });
+  });
+
+  describe("job control and the port-1865 transport (issue #260)", () => {
+    const jobList = (info: PushScanInfo, peerAddress = "203.0.113.26") => ({
+      kind: "jobList" as const,
+      headers: "",
+      body: "",
+      xuid: "4",
+      peerAddress,
+      onAbandon: () => {},
+      info: { ...info, jobNumber: null },
+      capabilities: ["OfficeFormat"],
+    });
+    const INFERRED: PushScanInfo = { ...FF680W_JOB_NUMBER_INFO, productName: "PID 1234" };
+    // What job-control.ts throws when a connection never gets a welcome.
+    const noWelcome = () =>
+      Object.assign(new Error("JOBW welcome: socket closed before packet arrived"), {
+        noWelcome: true,
+      });
+
+    it("passes the fingerprint pin to a TLS job-control connection", async () => {
+      detectTlsMock.mockResolvedValue(true);
+      const pin = Array<string>(32).fill("AB").join(":");
+      const options = buildPushScanServerOptions(
+        makeConfig({ printerProtocol: "esci2", printerCertFingerprint: pin }),
+        undefined,
+        NO_GATE,
+      );
+      await options.beforeResponse?.(jobList(FF680W_JOB_NUMBER_INFO));
+      expect(runJobListCommitMock.mock.calls[0][0].tls?.certFingerprint).toBe(pin);
+    });
+
+    it("retries over TLS when a plain attempt gets no welcome and a fresh probe says TLS", async () => {
+      // The first probe missed (a dropped handshake); the scanner is TLS.
+      detectTlsMock.mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+      runJobListCommitMock.mockRejectedValueOnce(noWelcome());
+      const options = buildPushScanServerOptions(makeConfig(), undefined, NO_GATE);
+
+      await options.beforeResponse?.(jobList(FF680W_JOB_NUMBER_INFO));
+
+      expect(detectTlsMock).toHaveBeenLastCalledWith({
+        printerIp: "203.0.113.26",
+        port: 1865,
+        override: "auto",
+        timeoutMs: 3000,
+        fresh: true,
+      });
+      expect(runJobListCommitMock).toHaveBeenCalledTimes(2);
+      expect(runJobListCommitMock.mock.calls[0][0].tls).toBeUndefined();
+      expect(runJobListCommitMock.mock.calls[1][0].tls).toBeDefined();
+    });
+
+    it("fails with the plain error when the fresh probe still says not TLS", async () => {
+      runJobListCommitMock.mockRejectedValueOnce(noWelcome());
+      const options = buildPushScanServerOptions(makeConfig(), undefined, NO_GATE);
+      await expect(options.beforeResponse?.(jobList(FF680W_JOB_NUMBER_INFO))).rejects.toThrow(
+        /socket closed before packet arrived/,
+      );
+      expect(detectTlsMock).toHaveBeenCalledTimes(2);
+      expect(runJobListCommitMock).toHaveBeenCalledTimes(1);
+    });
+
+    it("does not re-probe after a failure that is not a missed welcome", async () => {
+      runJobListCommitMock.mockRejectedValueOnce(new Error("JOBW reply: read timeout"));
+      const options = buildPushScanServerOptions(makeConfig(), undefined, NO_GATE);
+      await expect(options.beforeResponse?.(jobList(FF680W_JOB_NUMBER_INFO))).rejects.toThrow(
+        /JOBW reply/,
+      );
+      expect(detectTlsMock).toHaveBeenCalledTimes(1);
+    });
+
+    it("does not re-probe when PRINTER_PROTOCOL names the transport", async () => {
+      runJobListCommitMock.mockRejectedValueOnce(noWelcome());
+      const options = buildPushScanServerOptions(
+        makeConfig({ printerProtocol: "esci2-plain" }),
+        undefined,
+        NO_GATE,
+      );
+      await expect(options.beforeResponse?.(jobList(FF680W_JOB_NUMBER_INFO))).rejects.toThrow();
+      expect(detectTlsMock).toHaveBeenCalledTimes(1);
+    });
+
+    it("skips job control on a TLS port for a printer whose job control is only inferred", async () => {
+      detectTlsMock.mockResolvedValue(true);
+      const options = buildPushScanServerOptions(makeConfig(), undefined, NO_GATE);
+      await options.beforeResponse?.(jobList(INFERRED));
+      expect(runJobListCommitMock).not.toHaveBeenCalled();
+    });
+
+    it("still runs plain job control for an inferred printer, with no TLS retry", async () => {
+      runJobListCommitMock.mockRejectedValueOnce(noWelcome());
+      const options = buildPushScanServerOptions(makeConfig(), undefined, NO_GATE);
+      // Inferred job control: the failure warns and the trigger is answered.
+      await options.beforeResponse?.(jobList(INFERRED));
+      expect(runJobListCommitMock).toHaveBeenCalledTimes(1);
+      expect(detectTlsMock).toHaveBeenCalledTimes(1);
     });
   });
 

@@ -193,13 +193,40 @@ describe("protocol-probe", () => {
       expect(netSpy).not.toHaveBeenCalled();
     });
 
-    it("is false, uncached and without a plain-TCP step when the handshake fails", async () => {
+    it("remembers a failed handshake briefly, and never runs the plain-TCP step", async () => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      try {
+        const tlsSpy = vi.spyOn(tls, "connect").mockImplementation(() => tlsError("ECONNRESET"));
+        const netSpy = vi.spyOn(net, "connect");
+        // One button press: the JobList and its PushScan share one probe.
+        expect(await detectTls({ ...base, override: "auto" })).toBe(false);
+        expect(await detectTls({ ...base, override: "auto" })).toBe(false);
+        expect(tlsSpy).toHaveBeenCalledTimes(1);
+        // The next press, later, probes again.
+        vi.advanceTimersByTime(10_001);
+        expect(await detectTls({ ...base, override: "auto" })).toBe(false);
+        expect(tlsSpy).toHaveBeenCalledTimes(2);
+        expect(netSpy).not.toHaveBeenCalled();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("probes again at once when asked for a fresh answer, and keeps a positive one", async () => {
       const tlsSpy = vi.spyOn(tls, "connect").mockImplementation(() => tlsError("ECONNRESET"));
-      const netSpy = vi.spyOn(net, "connect");
       expect(await detectTls({ ...base, override: "auto" })).toBe(false);
+      tlsSpy.mockImplementation(() => tlsHappyPath());
       expect(await detectTls({ ...base, override: "auto" })).toBe(false);
+      expect(await detectTls({ ...base, override: "auto", fresh: true })).toBe(true);
+      expect(await detectTls({ ...base, override: "auto" })).toBe(true);
       expect(tlsSpy).toHaveBeenCalledTimes(2);
-      expect(netSpy).not.toHaveBeenCalled();
+    });
+
+    it("leaves detectVariant's own probing alone after a remembered failure", async () => {
+      const tlsSpy = vi.spyOn(tls, "connect").mockImplementation(() => tlsError("ECONNRESET"));
+      expect(await detectTls({ ...base, override: "auto" })).toBe(false);
+      tlsSpy.mockImplementation(() => tlsHappyPath());
+      expect(await detectVariant({ ...base, override: "auto" })).toBe("esci2");
     });
   });
 

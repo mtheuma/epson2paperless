@@ -39,6 +39,15 @@ export interface JobControlOptions {
   socketFactory?: JobControlSocketFactory;
 }
 
+/**
+ * The printer accepted the connection and never sent its welcome. On a plain
+ * connection that is what a TLS-only port looks like, so the caller may want
+ * to try again over TLS; any later failure says nothing about the transport.
+ */
+export class JobControlNoWelcomeError extends Error {
+  readonly noWelcome = true;
+}
+
 const JOBW_DUMMY_COMMAND = Buffer.from(
   "4a4f425700000000000000000000000000000000011a18000000000a0000440075006d006d00790003000000020000020100",
   "hex",
@@ -107,7 +116,13 @@ async function runJobControl(
       }
     }
 
-    await expectPacket(reader, 0x8000, `${label} welcome`);
+    try {
+      await expectPacket(reader, 0x8000, `${label} welcome`);
+    } catch (err) {
+      throw new JobControlNoWelcomeError(err instanceof Error ? err.message : String(err), {
+        cause: err,
+      });
+    }
     socket.write(buildLockPacket(JOB_LOCK_TIMEOUT_SECONDS));
 
     await expectPacket(reader, 0xa100, `${label} lock ack`, (packet) => packet.payload[0] === 0x06);
