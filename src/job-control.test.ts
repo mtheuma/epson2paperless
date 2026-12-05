@@ -3,7 +3,7 @@ import { EventEmitter } from "node:events";
 import net, { type Socket } from "node:net";
 import tls from "node:tls";
 import {
-  JobControlNoWelcomeError,
+  JobControlStartError,
   buildDummyJobWritePacket,
   buildJobReadPacket,
   runJobListCommit,
@@ -193,8 +193,48 @@ describe("runJobControl against a real TLS server (issue #260)", () => {
     await withTlsPrinter(async (port) => {
       await expect(
         runJobListCommit({ printerIp: "127.0.0.1", port, timeoutMs: 150 }),
-      ).rejects.toBeInstanceOf(JobControlNoWelcomeError);
+      ).rejects.toMatchObject({ beforeExchange: true, noWelcome: true });
     });
+  });
+});
+
+describe("runJobControl failures before the exchange", () => {
+  it("does not call a wrong first packet a missing welcome", async () => {
+    // The printer answered, so the transport is not in question.
+    const fake = new FakeJobSocket(() => null);
+    const p = runJobListCommit({
+      printerIp: "192.0.2.1",
+      timeoutMs: 200,
+      socketFactory: () => asSocket(fake),
+    });
+    setImmediate(() => fake.emit("data", buildIsPacket(0xa100, Buffer.from([0x15]))));
+
+    const err: unknown = await p.catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(Error);
+    expect(err).not.toBeInstanceOf(JobControlStartError);
+    expect((err as Error).message).toMatch(/JOBW welcome: expected IS 0x8000, got 0xa100/);
+  });
+
+  it("names the step and the TLS handshake when the handshake fails", async () => {
+    // A plain-TCP listener: the ClientHello gets garbage back.
+    const server = net.createServer((socket) => {
+      socket.on("error", () => {});
+      socket.once("data", () => socket.end("not tls"));
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const { port } = server.address() as net.AddressInfo;
+    try {
+      const err: unknown = await runJobListCommit({
+        printerIp: "127.0.0.1",
+        port,
+        timeoutMs: 1000,
+        tls: { servername: "" },
+      }).catch((e: unknown) => e);
+      expect(err).toMatchObject({ beforeExchange: true, noWelcome: false });
+      expect((err as Error).message).toMatch(/^JOBW: TLS handshake failed: /);
+    } finally {
+      await new Promise((resolve) => server.close(resolve));
+    }
   });
 });
 

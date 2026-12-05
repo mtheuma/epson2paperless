@@ -198,11 +198,11 @@ describe("protocol-probe", () => {
       try {
         const tlsSpy = vi.spyOn(tls, "connect").mockImplementation(() => tlsError("ECONNRESET"));
         const netSpy = vi.spyOn(net, "connect");
-        // One button press: the JobList and its PushScan share one probe.
+        // A JobList and the panel trigger that follows it share one probe.
         expect(await detectTls({ ...base, override: "auto" })).toBe(false);
         expect(await detectTls({ ...base, override: "auto" })).toBe(false);
         expect(tlsSpy).toHaveBeenCalledTimes(1);
-        // The next press, later, probes again.
+        // The next panel trigger, later, probes again.
         vi.advanceTimersByTime(10_001);
         expect(await detectTls({ ...base, override: "auto" })).toBe(false);
         expect(tlsSpy).toHaveBeenCalledTimes(2);

@@ -375,6 +375,46 @@ describe("buildPushScanServerOptions", () => {
       expect(detectTlsMock).toHaveBeenCalledTimes(1);
     });
 
+    it("retries a TLS step once when it failed before anything was written", async () => {
+      detectTlsMock.mockResolvedValue(true);
+      runJobListCommitMock.mockRejectedValueOnce(
+        Object.assign(new Error("JOBW: TLS handshake failed: ECONNRESET"), {
+          beforeExchange: true,
+          noWelcome: false,
+        }),
+      );
+      const options = buildPushScanServerOptions(makeConfig(), undefined, NO_GATE);
+
+      await options.beforeResponse?.(jobList(FF680W_JOB_NUMBER_INFO));
+
+      expect(runJobListCommitMock).toHaveBeenCalledTimes(2);
+      expect(runJobListCommitMock.mock.calls[1][0].tls).toBeDefined();
+      // The transport was already TLS: no re-probe.
+      expect(detectTlsMock).toHaveBeenCalledTimes(1);
+    });
+
+    it("gives up after that one TLS retry", async () => {
+      detectTlsMock.mockResolvedValue(true);
+      const startError = () =>
+        Object.assign(new Error("JOBW: TLS handshake failed"), { beforeExchange: true });
+      runJobListCommitMock.mockRejectedValueOnce(startError()).mockRejectedValueOnce(startError());
+      const options = buildPushScanServerOptions(makeConfig(), undefined, NO_GATE);
+      await expect(options.beforeResponse?.(jobList(FF680W_JOB_NUMBER_INFO))).rejects.toThrow(
+        /TLS handshake failed/,
+      );
+      expect(runJobListCommitMock).toHaveBeenCalledTimes(2);
+    });
+
+    it("does not retry a TLS step that failed after the exchange began", async () => {
+      detectTlsMock.mockResolvedValue(true);
+      runJobListCommitMock.mockRejectedValueOnce(new Error("JOBW reply: read timeout"));
+      const options = buildPushScanServerOptions(makeConfig(), undefined, NO_GATE);
+      await expect(options.beforeResponse?.(jobList(FF680W_JOB_NUMBER_INFO))).rejects.toThrow(
+        /JOBW reply/,
+      );
+      expect(runJobListCommitMock).toHaveBeenCalledTimes(1);
+    });
+
     it("skips job control on a TLS port for a printer whose job control is only inferred", async () => {
       detectTlsMock.mockResolvedValue(true);
       const options = buildPushScanServerOptions(makeConfig(), undefined, NO_GATE);

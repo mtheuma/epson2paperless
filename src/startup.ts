@@ -1,4 +1,5 @@
 import { isPaperlessEnabled, resolveGrayscaleConversion, type Config } from "./config.js";
+import { setTimeout as delay } from "node:timers/promises";
 import { createLogger } from "./logger.js";
 import { createPrinterTarget, getLocalIpForTarget, type PrinterTarget } from "./network.js";
 import { createKeepaliveResponder, type KeepaliveResponder } from "./keepalive.js";
@@ -131,7 +132,7 @@ export function buildPaperlessOptions(config: Config): PaperlessUploadOptions | 
 }
 
 // Job control follows the request: a NetScanMonitor v3 JobList is answered
-// after a JOBW dummy-job write over TCP/1865, and a v3 PushScan with no panel
+// after a JOBW dummy-job write on port 1865, and a v3 PushScan with no panel
 // selection (no PushScanIDIn) after a JOBR read. v1 and v2 requests use no job
 // control, except from the printers whose job control is confirmed, which
 // keep it whatever version header they send.
@@ -177,6 +178,11 @@ export const JOB_LIST_HANDOFF_MS = 5000;
  */
 const JOB_CONTROL_TLS_PROBE_MS = 1000;
 const JOB_CONTROL_TLS_REPROBE_MS = 3000;
+/**
+ * Pause before the one retry of a TLS job-control step that could not start.
+ * A guess: no capture shows how quickly a printer frees a dropped session.
+ */
+const JOB_CONTROL_TLS_RETRY_DELAY_MS = 300;
 
 /**
  * Options for the push-scan server on TCP 2968.
@@ -196,6 +202,8 @@ export function buildPushScanServerOptions(
 ): PushScanServerOptions {
   // Unrecognised products whose job control has already been announced.
   const inferredJobControl = new Set<string | null>();
+  // ...and those whose job control has been announced as skipped (TLS port).
+  const skippedJobControl = new Set<string | null>();
   return {
     validatePeer: target ? (peer) => target.accepts(peer) : undefined,
     beforeResponse: async ({ kind, info, peerAddress, onAbandon }) => {
@@ -207,9 +215,9 @@ export function buildPushScanServerOptions(
       //
       // Admitting also *reserves* the slot from this moment. The trigger only
       // becomes a tracked scan once the OK has been flushed and the callback
-      // runs; for a v3 request that gap holds the JOBR read below (a network
-      // round-trip with a 3 s timeout), and on every model it holds
-      // the response write. Without the reservation a webhook arriving in
+      // runs; for a v3 request that gap holds the JOBR step below (a TLS
+      // probe, the exchange with its 3 s read timeouts, and at most one
+      // retry), and on every model it holds the response write. Without the reservation a webhook arriving in
       // that gap would be admitted and two scans would start. The release
       // hook goes to pushscan.ts at once via onAbandon, so the server drops
       // the reservation if this trigger ends without the callback firing —
@@ -235,7 +243,8 @@ export function buildPushScanServerOptions(
         log.info(
           `${printer} sent a v3 ${kind} — job control ` +
             `(JOBW at JobList, JOBR at PushScan) inferred from the request; this printer's ` +
-            `job control is unconfirmed, so a failure warns and the scan carries on`,
+            `job control is unconfirmed, so the scan carries on without it if the step ` +
+            `fails (a warning) or the port is TLS (the step is skipped)`,
         );
       }
 
@@ -271,30 +280,50 @@ export function buildPushScanServerOptions(
 
         const overTls = await detectTls(probe);
         if (overTls && !confirmed) {
-          // Job control over TLS is confirmed on the wire for the FF-680W
-          // only (issue #260). For a printer whose job control is merely
-          // inferred, the plain attempt never got a welcome from a TLS port,
-          // so the scan has always carried on without it; keep that, without
-          // sending an untested write to it.
-          log.debug(`${printer} ${step} skipped — port 1865 is TLS and job control is inferred`);
+          // Job control over TLS is seen on the wire for the FF-680W (issue
+          // #260); the DS-575W, its sibling, is taken to match. For a printer
+          // whose job control is merely inferred, the plain attempt never got
+          // a welcome from a TLS port, so the scan has always carried on
+          // without it; keep that, without sending an untested write to it.
+          const skipped = `${printer} ${step} skipped — port 1865 is TLS and job control is inferred`;
+          if (skippedJobControl.has(info.productName)) {
+            log.debug(skipped);
+          } else {
+            skippedJobControl.add(info.productName);
+            log.info(skipped);
+          }
         } else {
           try {
             await runStep(overTls);
           } catch (err) {
-            // A plain connection that got no welcome is what a TLS port looks
-            // like. If the probe missed it (a dropped handshake, or the short
-            // timeout), ask again with the full timeout before giving up.
-            const missedWelcome = (err as { noWelcome?: unknown } | null)?.noWelcome === true;
-            const worthRetrying =
-              confirmed && !overTls && missedWelcome && config.printerProtocol === "auto";
-            if (
-              !worthRetrying ||
-              !(await detectTls({ ...probe, timeoutMs: JOB_CONTROL_TLS_REPROBE_MS, fresh: true }))
-            ) {
-              throw err;
+            const start = err as { beforeExchange?: unknown; noWelcome?: unknown } | null;
+            if (overTls) {
+              // Nothing was written, so a second attempt is safe. Under auto
+              // the first one may have landed straight behind the probe's
+              // dropped connection, before the printer had let go of it.
+              if (start?.beforeExchange !== true) throw err;
+              log.info(`${printer} ${step} could not start over TLS — retrying once`, err);
+              await delay(JOB_CONTROL_TLS_RETRY_DELAY_MS);
+              await runStep(true);
+            } else {
+              // A plain connection that got no welcome is what a TLS port
+              // looks like. If the probe missed it (a dropped handshake, or
+              // the short timeout), ask again with the full timeout.
+              const worthRetrying =
+                confirmed && start?.noWelcome === true && config.printerProtocol === "auto";
+              if (
+                !worthRetrying ||
+                !(await detectTls({
+                  ...probe,
+                  timeoutMs: JOB_CONTROL_TLS_REPROBE_MS,
+                  fresh: true,
+                }))
+              ) {
+                throw err;
+              }
+              log.info(`${printer} sent no welcome over plain TCP — retrying ${step} over TLS`);
+              await runStep(true);
             }
-            log.info(`${printer} sent no welcome over plain TCP — retrying ${step} over TLS`);
-            await runStep(true);
           }
         }
       } catch (err) {
@@ -320,7 +349,7 @@ export function buildPushScanServerOptions(
  * Counts `beforeResponse` hooks in flight, for one-shot's shutdown coordinator
  * (issue #202). A trigger holds the admission slot only from the moment its
  * `pushScan` hook reserves it, but with v3 requests the printer first
- * sends a JobList whose JOBW round-trip over TCP/1865 reserves nothing —
+ * sends a JobList whose JOBW step on port 1865 reserves nothing —
  * a signal there would otherwise look like "nothing pending" and exit inside a
  * job-control transaction that holds the printer's lock. The count is the
  * hook's own lifetime; the response write that follows it is local and brief.

@@ -81,8 +81,8 @@ export async function detectVariant(opts: DetectOptions): Promise<Variant> {
 
 /**
  * How long `detectTls` remembers that a printer was not TLS. Long enough for
- * the JobList → PushScan pair of one button press to share a single probe,
- * short enough that a mistaken answer is gone by the next press.
+ * a JobList and the panel trigger that follows it to share a single probe,
+ * short enough that a mistaken answer is gone by the next panel trigger.
  */
 const NOT_TLS_MEMO_MS = 10_000;
 const notTlsUntil = new Map<string, number>();

@@ -40,12 +40,21 @@ export interface JobControlOptions {
 }
 
 /**
- * The printer accepted the connection and never sent its welcome. On a plain
- * connection that is what a TLS-only port looks like, so the caller may want
- * to try again over TLS; any later failure says nothing about the transport.
+ * Job control failed before the exchange began: nothing was written to the
+ * printer, so trying again is safe. `noWelcome` narrows that to "connected,
+ * and not one byte came back", which on a plain connection is what a TLS-only
+ * port looks like. A wrong or malformed first packet is neither: the printer
+ * answered, and the transport is not in question.
  */
-export class JobControlNoWelcomeError extends Error {
-  readonly noWelcome = true;
+export class JobControlStartError extends Error {
+  readonly beforeExchange = true;
+  constructor(
+    message: string,
+    readonly noWelcome: boolean,
+    options?: ErrorOptions,
+  ) {
+    super(message, options);
+  }
 }
 
 const JOBW_DUMMY_COMMAND = Buffer.from(
@@ -105,7 +114,11 @@ async function runJobControl(
   let locked = false;
 
   try {
-    await waitForConnect(socket, timeoutMs, label, tlsOpts ? "secureConnect" : "connect");
+    try {
+      await waitForConnect(socket, timeoutMs, label, tlsOpts ? "secureConnect" : "connect");
+    } catch (err) {
+      throw new JobControlStartError(messageOf(err), false, { cause: err });
+    }
     if (tlsOpts?.certFingerprint) {
       const actual = (socket as tls.TLSSocket).getPeerCertificate?.()?.fingerprint256;
       if (actual !== tlsOpts.certFingerprint) {
@@ -119,9 +132,9 @@ async function runJobControl(
     try {
       await expectPacket(reader, 0x8000, `${label} welcome`);
     } catch (err) {
-      throw new JobControlNoWelcomeError(err instanceof Error ? err.message : String(err), {
-        cause: err,
-      });
+      // Silence only: once the printer has sent anything, it is a reply.
+      if (reader.bytesReceived > 0) throw err;
+      throw new JobControlStartError(messageOf(err), true, { cause: err });
     }
     socket.write(buildLockPacket(JOB_LOCK_TIMEOUT_SECONDS));
 
@@ -169,6 +182,8 @@ class IsPacketReader {
   private buffer = Buffer.alloc(0);
   private failure: Error | null = null;
   private closed = false;
+  /** Every byte the printer has sent on this connection. */
+  bytesReceived = 0;
 
   constructor(
     private readonly socket: net.Socket,
@@ -198,6 +213,7 @@ class IsPacketReader {
       if (this.failure) throw new Error(`${label}: ${this.failure.message}`);
       if (this.closed) throw new Error(`${label}: socket closed before packet arrived`);
       const chunk = await waitForData(this.socket, this.timeoutMs, label);
+      this.bytesReceived += chunk.length;
       this.buffer = Buffer.concat([this.buffer, chunk]);
     }
   }
@@ -257,10 +273,13 @@ function waitForConnect(
   // A TLS socket is "open" once TCP connects, before its handshake is done,
   // so only a plain socket can be ready already.
   if (readyEvent === "connect" && socket.readyState === "open") return Promise.resolve();
+  // Name the stage that failed: a TLS handshake stalls or fails after TCP has
+  // connected, and "connect" would point at the network, not the transport.
+  const stage = readyEvent === "connect" ? "connect" : "TLS handshake";
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => {
       cleanup();
-      reject(new Error(`${label}: connect timeout after ${timeoutMs}ms`));
+      reject(new Error(`${label}: ${stage} timeout after ${timeoutMs}ms`));
     }, timeoutMs);
 
     const cleanup = () => {
@@ -275,11 +294,11 @@ function waitForConnect(
     };
     const onError = (err: Error) => {
       cleanup();
-      reject(err);
+      reject(new Error(`${label}: ${stage} failed: ${err.message}`, { cause: err }));
     };
     const onClose = () => {
       cleanup();
-      reject(new Error(`${label}: socket closed before connect`));
+      reject(new Error(`${label}: socket closed before ${stage}`));
     };
 
     socket.once(readyEvent, onConnect);
@@ -318,6 +337,10 @@ function waitForData(socket: net.Socket, timeoutMs: number, label: string): Prom
     socket.once("error", onError);
     socket.once("close", onClose);
   });
+}
+
+function messageOf(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
 }
 
 function hex(n: number): string {
