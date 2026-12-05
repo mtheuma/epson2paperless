@@ -2,7 +2,12 @@ import { describe, it, expect, beforeEach, vi } from "vitest";
 import { EventEmitter } from "node:events";
 import net from "node:net";
 import tls from "node:tls";
-import { detectVariant, resetCache, ESCI2_PLAIN_WITH_LEGACY_WELCOME } from "./protocol-probe.js";
+import {
+  detectTls,
+  detectVariant,
+  resetCache,
+  ESCI2_PLAIN_WITH_LEGACY_WELCOME,
+} from "./protocol-probe.js";
 import { LEGACY_DIALECT_PIDS } from "./esci/dialects/registry.js";
 import { PID_ET7700, extractPid } from "./printer-ids.js";
 
@@ -165,6 +170,64 @@ describe("protocol-probe", () => {
   beforeEach(() => {
     resetCache();
     vi.restoreAllMocks();
+  });
+
+  describe("detectTls", () => {
+    const base = { printerIp: "10.0.0.9", port: 1865, timeoutMs: 100 };
+
+    it("answers from an explicit override without probing", async () => {
+      const tlsSpy = vi.spyOn(tls, "connect");
+      expect(await detectTls({ ...base, override: "esci2" })).toBe(true);
+      expect(await detectTls({ ...base, override: "esci2-plain" })).toBe(false);
+      expect(await detectTls({ ...base, override: "esci" })).toBe(false);
+      expect(tlsSpy).not.toHaveBeenCalled();
+    });
+
+    it("probes TLS once under auto and shares the result with detectVariant", async () => {
+      const tlsSpy = vi.spyOn(tls, "connect").mockReturnValue(tlsHappyPath());
+      const netSpy = vi.spyOn(net, "connect");
+      expect(await detectTls({ ...base, override: "auto" })).toBe(true);
+      expect(await detectTls({ ...base, override: "auto" })).toBe(true);
+      expect(await detectVariant({ ...base, override: "auto" })).toBe("esci2");
+      expect(tlsSpy).toHaveBeenCalledTimes(1);
+      expect(netSpy).not.toHaveBeenCalled();
+    });
+
+    it("remembers a failed handshake briefly, and never runs the plain-TCP step", async () => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      try {
+        const tlsSpy = vi.spyOn(tls, "connect").mockImplementation(() => tlsError("ECONNRESET"));
+        const netSpy = vi.spyOn(net, "connect");
+        // A JobList and the panel trigger that follows it share one probe.
+        expect(await detectTls({ ...base, override: "auto" })).toBe(false);
+        expect(await detectTls({ ...base, override: "auto" })).toBe(false);
+        expect(tlsSpy).toHaveBeenCalledTimes(1);
+        // The next panel trigger, later, probes again.
+        vi.advanceTimersByTime(10_001);
+        expect(await detectTls({ ...base, override: "auto" })).toBe(false);
+        expect(tlsSpy).toHaveBeenCalledTimes(2);
+        expect(netSpy).not.toHaveBeenCalled();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("probes again at once when asked for a fresh answer, and keeps a positive one", async () => {
+      const tlsSpy = vi.spyOn(tls, "connect").mockImplementation(() => tlsError("ECONNRESET"));
+      expect(await detectTls({ ...base, override: "auto" })).toBe(false);
+      tlsSpy.mockImplementation(() => tlsHappyPath());
+      expect(await detectTls({ ...base, override: "auto" })).toBe(false);
+      expect(await detectTls({ ...base, override: "auto", fresh: true })).toBe(true);
+      expect(await detectTls({ ...base, override: "auto" })).toBe(true);
+      expect(tlsSpy).toHaveBeenCalledTimes(2);
+    });
+
+    it("leaves detectVariant's own probing alone after a remembered failure", async () => {
+      const tlsSpy = vi.spyOn(tls, "connect").mockImplementation(() => tlsError("ECONNRESET"));
+      expect(await detectTls({ ...base, override: "auto" })).toBe(false);
+      tlsSpy.mockImplementation(() => tlsHappyPath());
+      expect(await detectVariant({ ...base, override: "auto" })).toBe("esci2");
+    });
   });
 
   it("returns the explicit override without probing", async () => {

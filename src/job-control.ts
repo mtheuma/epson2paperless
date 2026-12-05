@@ -1,4 +1,5 @@
 import net from "node:net";
+import tls from "node:tls";
 import {
   buildIsPacket,
   buildLockPacket,
@@ -20,11 +21,40 @@ const MAX_JOB_REPLY_PAYLOAD = 65536;
 
 export type JobControlSocketFactory = (host: string, port: number) => net.Socket;
 
+/**
+ * TLS settings for a printer whose port 1865 is TLS. They mirror the scan
+ * session's: the same SNI name, and the same optional sha256 pin.
+ */
+export interface JobControlTlsOptions {
+  servername: string;
+  certFingerprint?: string;
+}
+
 export interface JobControlOptions {
   printerIp: string;
   port?: number;
   timeoutMs?: number;
+  /** Set when the printer speaks TLS on this port; unset means plain TCP. */
+  tls?: JobControlTlsOptions;
   socketFactory?: JobControlSocketFactory;
+}
+
+/**
+ * Job control failed before the exchange began: nothing was written to the
+ * printer, so trying again is safe. `noWelcome` narrows that to "connected,
+ * and not one byte came back", which on a plain connection is what a TLS-only
+ * port looks like. A wrong or malformed first packet is neither: the printer
+ * answered, and the transport is not in question.
+ */
+export class JobControlStartError extends Error {
+  readonly beforeExchange = true;
+  constructor(
+    message: string,
+    readonly noWelcome: boolean,
+    options?: ErrorOptions,
+  ) {
+    super(message, options);
+  }
 }
 
 const JOBW_DUMMY_COMMAND = Buffer.from(
@@ -64,15 +94,48 @@ async function runJobControl(
 ): Promise<Buffer> {
   const port = opts.port ?? DEFAULT_JOB_CONTROL_PORT;
   const timeoutMs = opts.timeoutMs ?? DEFAULT_TIMEOUT_MS;
-  const socketFactory = opts.socketFactory ?? ((host, p) => net.connect(p, host));
+  const tlsOpts = opts.tls;
+  const socketFactory =
+    opts.socketFactory ??
+    (tlsOpts
+      ? (host, p) =>
+          tls.connect({
+            host,
+            port: p,
+            // Printers present a self-signed cert; the pin below is the check.
+            rejectUnauthorized: false,
+            servername: tlsOpts.servername,
+            minVersion: "TLSv1.2",
+            maxVersion: "TLSv1.2",
+          })
+      : (host, p) => net.connect(p, host));
   const socket = socketFactory(opts.printerIp, port);
   const reader = new IsPacketReader(socket, timeoutMs);
   let locked = false;
 
   try {
-    await waitForConnect(socket, timeoutMs, label);
+    try {
+      await waitForConnect(socket, timeoutMs, label, tlsOpts ? "secureConnect" : "connect");
+    } catch (err) {
+      throw new JobControlStartError(messageOf(err), false, { cause: err });
+    }
+    if (tlsOpts?.certFingerprint) {
+      const actual = (socket as tls.TLSSocket).getPeerCertificate?.()?.fingerprint256;
+      if (actual !== tlsOpts.certFingerprint) {
+        throw new Error(
+          `${label}: printer cert fingerprint mismatch — expected ${tlsOpts.certFingerprint}, ` +
+            `got ${actual ?? "(none)"}`,
+        );
+      }
+    }
 
-    await expectPacket(reader, 0x8000, `${label} welcome`);
+    try {
+      await expectPacket(reader, 0x8000, `${label} welcome`);
+    } catch (err) {
+      // Silence only: once the printer has sent anything, it is a reply.
+      if (reader.bytesReceived > 0) throw err;
+      throw new JobControlStartError(messageOf(err), true, { cause: err });
+    }
     socket.write(buildLockPacket(JOB_LOCK_TIMEOUT_SECONDS));
 
     await expectPacket(reader, 0xa100, `${label} lock ack`, (packet) => packet.payload[0] === 0x06);
@@ -119,6 +182,8 @@ class IsPacketReader {
   private buffer = Buffer.alloc(0);
   private failure: Error | null = null;
   private closed = false;
+  /** Every byte the printer has sent on this connection. */
+  bytesReceived = 0;
 
   constructor(
     private readonly socket: net.Socket,
@@ -148,6 +213,7 @@ class IsPacketReader {
       if (this.failure) throw new Error(`${label}: ${this.failure.message}`);
       if (this.closed) throw new Error(`${label}: socket closed before packet arrived`);
       const chunk = await waitForData(this.socket, this.timeoutMs, label);
+      this.bytesReceived += chunk.length;
       this.buffer = Buffer.concat([this.buffer, chunk]);
     }
   }
@@ -198,17 +264,27 @@ async function expectPacket(
   return packet;
 }
 
-function waitForConnect(socket: net.Socket, timeoutMs: number, label: string): Promise<void> {
-  if (socket.readyState === "open") return Promise.resolve();
+function waitForConnect(
+  socket: net.Socket,
+  timeoutMs: number,
+  label: string,
+  readyEvent: "connect" | "secureConnect",
+): Promise<void> {
+  // A TLS socket is "open" once TCP connects, before its handshake is done,
+  // so only a plain socket can be ready already.
+  if (readyEvent === "connect" && socket.readyState === "open") return Promise.resolve();
+  // Name the stage that failed: a TLS handshake stalls or fails after TCP has
+  // connected, and "connect" would point at the network, not the transport.
+  const stage = readyEvent === "connect" ? "connect" : "TLS handshake";
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => {
       cleanup();
-      reject(new Error(`${label}: connect timeout after ${timeoutMs}ms`));
+      reject(new Error(`${label}: ${stage} timeout after ${timeoutMs}ms`));
     }, timeoutMs);
 
     const cleanup = () => {
       clearTimeout(timer);
-      socket.off("connect", onConnect);
+      socket.off(readyEvent, onConnect);
       socket.off("error", onError);
       socket.off("close", onClose);
     };
@@ -218,14 +294,14 @@ function waitForConnect(socket: net.Socket, timeoutMs: number, label: string): P
     };
     const onError = (err: Error) => {
       cleanup();
-      reject(err);
+      reject(new Error(`${label}: ${stage} failed: ${err.message}`, { cause: err }));
     };
     const onClose = () => {
       cleanup();
-      reject(new Error(`${label}: socket closed before connect`));
+      reject(new Error(`${label}: socket closed before ${stage}`));
     };
 
-    socket.once("connect", onConnect);
+    socket.once(readyEvent, onConnect);
     socket.once("error", onError);
     socket.once("close", onClose);
   });
@@ -261,6 +337,10 @@ function waitForData(socket: net.Socket, timeoutMs: number, label: string): Prom
     socket.once("error", onError);
     socket.once("close", onClose);
   });
+}
+
+function messageOf(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
 }
 
 function hex(n: number): string {

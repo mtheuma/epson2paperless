@@ -1,8 +1,16 @@
 import { describe, it, expect } from "vitest";
 import { EventEmitter } from "node:events";
 import net, { type Socket } from "node:net";
-import { buildDummyJobWritePacket, buildJobReadPacket, runJobNumberCommit } from "./job-control.js";
+import tls from "node:tls";
+import {
+  JobControlStartError,
+  buildDummyJobWritePacket,
+  buildJobReadPacket,
+  runJobListCommit,
+  runJobNumberCommit,
+} from "./job-control.js";
 import { buildIsPacket, buildUnlockPacket } from "./protocol.js";
+import { TEST_TLS_CERT, TEST_TLS_FINGERPRINT, TEST_TLS_KEY } from "./test-support/tls-test-cert.js";
 
 describe("FF-680W job-control packet builders", () => {
   it("builds the JobList dummy JOBW packet observed in the Mac trace", () => {
@@ -54,6 +62,181 @@ class FakeJobSocket extends EventEmitter {
 
 const asSocket = (f: FakeJobSocket): Socket => f as unknown as Socket;
 const isType = (buf: Buffer): number => buf.readUInt16BE(2);
+
+describe("runJobControl over TLS (issue #260)", () => {
+  // A TLS socket is "open" as soon as TCP connects; the welcome only arrives
+  // after the handshake. The fake reports its cert and fires secureConnect.
+  class FakeTlsJobSocket extends FakeJobSocket {
+    constructor(
+      onWrite: (data: Buffer) => Buffer | null,
+      private readonly fingerprint256: string,
+    ) {
+      super(onWrite);
+    }
+    getPeerCertificate(): { fingerprint256: string } {
+      return { fingerprint256: this.fingerprint256 };
+    }
+  }
+
+  const welcome = buildIsPacket(0x8000, Buffer.from([0x01, 0x04, 0x00, 0x00, 0x00]));
+  const scripted = (data: Buffer): Buffer | null => {
+    switch (isType(data)) {
+      case 0x2100:
+        return buildIsPacket(0xa100, Buffer.from([0x06]));
+      case 0x2300:
+        return buildIsPacket(0xa300, Buffer.alloc(0));
+      case 0x2101:
+        return buildIsPacket(0xa101, Buffer.alloc(0));
+      default:
+        return null;
+    }
+  };
+
+  it("waits for the handshake, not the TCP connect, before the exchange", async () => {
+    const fake = new FakeTlsJobSocket(scripted, "AA");
+    const p = runJobListCommit({
+      printerIp: "192.0.2.1",
+      timeoutMs: 200,
+      tls: { servername: "\x02" },
+      socketFactory: () => asSocket(fake),
+    });
+    let settled = false;
+    void p.then(
+      () => (settled = true),
+      () => (settled = true),
+    );
+    fake.emit("connect");
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(settled).toBe(false);
+    expect(fake.writes).toEqual([]);
+
+    fake.emit("secureConnect");
+    setImmediate(() => fake.emit("data", welcome));
+    await p;
+    expect(fake.writes.map(isType)).toEqual([0x2100, 0x2300, 0x2101]);
+  });
+
+  it("refuses a cert that does not match the pin, before sending anything", async () => {
+    const fake = new FakeTlsJobSocket(scripted, "BB");
+    const p = runJobListCommit({
+      printerIp: "192.0.2.1",
+      timeoutMs: 200,
+      tls: { servername: "\x02", certFingerprint: "AA" },
+      socketFactory: () => asSocket(fake),
+    });
+    setImmediate(() => fake.emit("secureConnect"));
+
+    await expect(p).rejects.toThrow(
+      /JOBW: printer cert fingerprint mismatch — expected AA, got BB/,
+    );
+    expect(fake.writes).toEqual([]);
+    expect(fake.destroyed).toBe(true);
+  });
+});
+
+describe("runJobControl against a real TLS server (issue #260)", () => {
+  // A loopback printer: welcome on connect, then the job-control replies.
+  // This runs the default socket factory, the handshake wait and the pin
+  // against a real TLSSocket, which the fakes above cannot.
+  async function withTlsPrinter<T>(
+    run: (port: number, received: number[]) => Promise<T>,
+  ): Promise<T> {
+    const received: number[] = [];
+    const server = tls.createServer({ key: TEST_TLS_KEY, cert: TEST_TLS_CERT }, (socket) => {
+      socket.on("error", () => {});
+      socket.write(buildIsPacket(0x8000, Buffer.from([0x01, 0x04, 0x00, 0x00, 0x00])));
+      socket.on("data", (data: Buffer) => {
+        const type = isType(data);
+        received.push(type);
+        if (type === 0x2100) socket.write(buildIsPacket(0xa100, Buffer.from([0x06])));
+        if (type === 0x2300) socket.write(buildIsPacket(0xa300, Buffer.alloc(0)));
+        if (type === 0x2101) socket.write(buildIsPacket(0xa101, Buffer.alloc(0)));
+      });
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const { port } = server.address() as net.AddressInfo;
+    try {
+      return await run(port, received);
+    } finally {
+      await new Promise((resolve) => server.close(resolve));
+    }
+  }
+
+  it("completes JOBW over TLS with the session's SNI name and a matching pin", async () => {
+    await withTlsPrinter(async (port, received) => {
+      await runJobListCommit({
+        printerIp: "127.0.0.1",
+        port,
+        timeoutMs: 2000,
+        tls: { servername: "\x02", certFingerprint: TEST_TLS_FINGERPRINT },
+      });
+      expect(received).toEqual([0x2100, 0x2300, 0x2101]);
+    });
+  });
+
+  it("sends nothing to a server whose cert does not match the pin", async () => {
+    await withTlsPrinter(async (port, received) => {
+      const wrongPin = TEST_TLS_FINGERPRINT.replace(/^75/, "00");
+      await expect(
+        runJobListCommit({
+          printerIp: "127.0.0.1",
+          port,
+          timeoutMs: 2000,
+          tls: { servername: "\x02", certFingerprint: wrongPin },
+        }),
+      ).rejects.toThrow(/JOBW: printer cert fingerprint mismatch/);
+      expect(received).toEqual([]);
+    });
+  });
+
+  it("gets no welcome from the same server over plain TCP, and says so by type", async () => {
+    await withTlsPrinter(async (port) => {
+      await expect(
+        runJobListCommit({ printerIp: "127.0.0.1", port, timeoutMs: 150 }),
+      ).rejects.toMatchObject({ beforeExchange: true, noWelcome: true });
+    });
+  });
+});
+
+describe("runJobControl failures before the exchange", () => {
+  it("does not call a wrong first packet a missing welcome", async () => {
+    // The printer answered, so the transport is not in question.
+    const fake = new FakeJobSocket(() => null);
+    const p = runJobListCommit({
+      printerIp: "192.0.2.1",
+      timeoutMs: 200,
+      socketFactory: () => asSocket(fake),
+    });
+    setImmediate(() => fake.emit("data", buildIsPacket(0xa100, Buffer.from([0x15]))));
+
+    const err: unknown = await p.catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(Error);
+    expect(err).not.toBeInstanceOf(JobControlStartError);
+    expect((err as Error).message).toMatch(/JOBW welcome: expected IS 0x8000, got 0xa100/);
+  });
+
+  it("names the step and the TLS handshake when the handshake fails", async () => {
+    // A plain-TCP listener: the ClientHello gets garbage back.
+    const server = net.createServer((socket) => {
+      socket.on("error", () => {});
+      socket.once("data", () => socket.end("not tls"));
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const { port } = server.address() as net.AddressInfo;
+    try {
+      const err: unknown = await runJobListCommit({
+        printerIp: "127.0.0.1",
+        port,
+        timeoutMs: 1000,
+        tls: { servername: "" },
+      }).catch((e: unknown) => e);
+      expect(err).toMatchObject({ beforeExchange: true, noWelcome: false });
+      expect((err as Error).message).toMatch(/^JOBW: TLS handshake failed: /);
+    } finally {
+      await new Promise((resolve) => server.close(resolve));
+    }
+  });
+});
 
 describe("runJobControl error handling", () => {
   it("sends UNLOCK before closing when the job reply fails after the lock is held", async () => {

@@ -117,7 +117,7 @@ One of the three ways a scan session runs: ESC/I-2 over TLS, ESC/I-2 over plain 
 _Avoid_: `esci2-tls` (in prose), protocol (alone)
 
 **Protocol probe**:
-The check at the start of a scan session that picks its variant.
+The check at the start of a scan session that picks its variant. Its TLS step also runs ahead of job control, to pick that connection's transport.
 _Avoid_: arm (for the probe's steps)
 
 **Scanner lock**:

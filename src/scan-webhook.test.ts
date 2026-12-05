@@ -8,6 +8,11 @@ vi.mock("./job-control.js", () => ({
   runJobListCommit: vi.fn(() => Promise.resolve()),
   runJobNumberCommit: vi.fn(() => Promise.resolve(Buffer.from("0300020000020001", "hex"))),
 }));
+// Job control asks whether port 1865 is TLS; answer without a real probe.
+vi.mock("./protocol-probe.js", async (importActual) => ({
+  ...(await importActual<typeof import("./protocol-probe.js")>()),
+  detectTls: vi.fn(() => Promise.resolve(false)),
+}));
 import { createHealthServer, setLastScanTime } from "./health.js";
 import {
   createInflightTracker,

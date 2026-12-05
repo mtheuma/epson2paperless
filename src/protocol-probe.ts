@@ -50,6 +50,7 @@ const cache = new Map<string, Variant>();
 
 export function resetCache(): void {
   cache.clear();
+  notTlsUntil.clear();
 }
 
 export async function detectVariant(opts: DetectOptions): Promise<Variant> {
@@ -76,6 +77,44 @@ export async function detectVariant(opts: DetectOptions): Promise<Variant> {
   }
   log.info(`Detected protocol variant for ${opts.printerIp}: ${variant}`);
   return variant;
+}
+
+/**
+ * How long `detectTls` remembers that a printer was not TLS. Long enough for
+ * a JobList and the panel trigger that follows it to share a single probe,
+ * short enough that a mistaken answer is gone by the next panel trigger.
+ */
+const NOT_TLS_MEMO_MS = 10_000;
+const notTlsUntil = new Map<string, number>();
+
+export interface DetectTlsOptions extends Pick<
+  DetectOptions,
+  "printerIp" | "port" | "override" | "timeoutMs"
+> {
+  /** Probe again even if a recent probe said "not TLS". */
+  fresh?: boolean;
+}
+
+/**
+ * Whether the printer's port 1865 is TLS — the one question job control asks
+ * before the scan session exists. An explicit `PRINTER_PROTOCOL` answers it
+ * without touching the printer; under `auto` this runs only the probe's TLS
+ * step and shares `detectVariant`'s cache, so a TLS printer is probed once.
+ * A "not TLS" answer is remembered for `NOT_TLS_MEMO_MS` only, and only here:
+ * `detectVariant` never reads it.
+ */
+export async function detectTls(opts: DetectTlsOptions): Promise<boolean> {
+  if (opts.override !== "auto") return opts.override === "esci2";
+  if (cache.get(opts.printerIp) === "esci2") return true;
+  if (!opts.fresh && (notTlsUntil.get(opts.printerIp) ?? 0) > Date.now()) return false;
+  const isTls = await probeTls(opts.printerIp, opts.port, opts.timeoutMs);
+  if (isTls) {
+    cache.set(opts.printerIp, "esci2");
+    notTlsUntil.delete(opts.printerIp);
+  } else {
+    notTlsUntil.set(opts.printerIp, Date.now() + NOT_TLS_MEMO_MS);
+  }
+  return isTls;
 }
 
 async function runProbe(opts: DetectOptions): Promise<Variant> {
