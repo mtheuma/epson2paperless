@@ -2,7 +2,12 @@ import { describe, it, expect, beforeEach, vi } from "vitest";
 import { EventEmitter } from "node:events";
 import net from "node:net";
 import tls from "node:tls";
-import { detectVariant, resetCache, ESCI2_PLAIN_WITH_LEGACY_WELCOME } from "./protocol-probe.js";
+import {
+  detectTls,
+  detectVariant,
+  resetCache,
+  ESCI2_PLAIN_WITH_LEGACY_WELCOME,
+} from "./protocol-probe.js";
 import { LEGACY_DIALECT_PIDS } from "./esci/dialects/registry.js";
 import { PID_ET7700, extractPid } from "./printer-ids.js";
 
@@ -165,6 +170,37 @@ describe("protocol-probe", () => {
   beforeEach(() => {
     resetCache();
     vi.restoreAllMocks();
+  });
+
+  describe("detectTls", () => {
+    const base = { printerIp: "10.0.0.9", port: 1865, timeoutMs: 100 };
+
+    it("answers from an explicit override without probing", async () => {
+      const tlsSpy = vi.spyOn(tls, "connect");
+      expect(await detectTls({ ...base, override: "esci2" })).toBe(true);
+      expect(await detectTls({ ...base, override: "esci2-plain" })).toBe(false);
+      expect(await detectTls({ ...base, override: "esci" })).toBe(false);
+      expect(tlsSpy).not.toHaveBeenCalled();
+    });
+
+    it("probes TLS once under auto and shares the result with detectVariant", async () => {
+      const tlsSpy = vi.spyOn(tls, "connect").mockReturnValue(tlsHappyPath());
+      const netSpy = vi.spyOn(net, "connect");
+      expect(await detectTls({ ...base, override: "auto" })).toBe(true);
+      expect(await detectTls({ ...base, override: "auto" })).toBe(true);
+      expect(await detectVariant({ ...base, override: "auto" })).toBe("esci2");
+      expect(tlsSpy).toHaveBeenCalledTimes(1);
+      expect(netSpy).not.toHaveBeenCalled();
+    });
+
+    it("is false, uncached and without a plain-TCP step when the handshake fails", async () => {
+      const tlsSpy = vi.spyOn(tls, "connect").mockImplementation(() => tlsError("ECONNRESET"));
+      const netSpy = vi.spyOn(net, "connect");
+      expect(await detectTls({ ...base, override: "auto" })).toBe(false);
+      expect(await detectTls({ ...base, override: "auto" })).toBe(false);
+      expect(tlsSpy).toHaveBeenCalledTimes(2);
+      expect(netSpy).not.toHaveBeenCalled();
+    });
   });
 
   it("returns the explicit override without probing", async () => {

@@ -1,4 +1,5 @@
 import net from "node:net";
+import tls from "node:tls";
 import {
   buildIsPacket,
   buildLockPacket,
@@ -20,10 +21,21 @@ const MAX_JOB_REPLY_PAYLOAD = 65536;
 
 export type JobControlSocketFactory = (host: string, port: number) => net.Socket;
 
+/**
+ * TLS settings for a printer whose port 1865 is TLS. They mirror the scan
+ * session's: the same SNI name, and the same optional sha256 pin.
+ */
+export interface JobControlTlsOptions {
+  servername: string;
+  certFingerprint?: string;
+}
+
 export interface JobControlOptions {
   printerIp: string;
   port?: number;
   timeoutMs?: number;
+  /** Set when the printer speaks TLS on this port; unset means plain TCP. */
+  tls?: JobControlTlsOptions;
   socketFactory?: JobControlSocketFactory;
 }
 
@@ -64,13 +76,36 @@ async function runJobControl(
 ): Promise<Buffer> {
   const port = opts.port ?? DEFAULT_JOB_CONTROL_PORT;
   const timeoutMs = opts.timeoutMs ?? DEFAULT_TIMEOUT_MS;
-  const socketFactory = opts.socketFactory ?? ((host, p) => net.connect(p, host));
+  const tlsOpts = opts.tls;
+  const socketFactory =
+    opts.socketFactory ??
+    (tlsOpts
+      ? (host, p) =>
+          tls.connect({
+            host,
+            port: p,
+            // Printers present a self-signed cert; the pin below is the check.
+            rejectUnauthorized: false,
+            servername: tlsOpts.servername,
+            minVersion: "TLSv1.2",
+            maxVersion: "TLSv1.2",
+          })
+      : (host, p) => net.connect(p, host));
   const socket = socketFactory(opts.printerIp, port);
   const reader = new IsPacketReader(socket, timeoutMs);
   let locked = false;
 
   try {
-    await waitForConnect(socket, timeoutMs, label);
+    await waitForConnect(socket, timeoutMs, label, tlsOpts ? "secureConnect" : "connect");
+    if (tlsOpts?.certFingerprint) {
+      const actual = (socket as tls.TLSSocket).getPeerCertificate?.()?.fingerprint256;
+      if (actual !== tlsOpts.certFingerprint) {
+        throw new Error(
+          `${label}: printer cert fingerprint mismatch — expected ${tlsOpts.certFingerprint}, ` +
+            `got ${actual ?? "(none)"}`,
+        );
+      }
+    }
 
     await expectPacket(reader, 0x8000, `${label} welcome`);
     socket.write(buildLockPacket(JOB_LOCK_TIMEOUT_SECONDS));
@@ -198,8 +233,15 @@ async function expectPacket(
   return packet;
 }
 
-function waitForConnect(socket: net.Socket, timeoutMs: number, label: string): Promise<void> {
-  if (socket.readyState === "open") return Promise.resolve();
+function waitForConnect(
+  socket: net.Socket,
+  timeoutMs: number,
+  label: string,
+  readyEvent: "connect" | "secureConnect",
+): Promise<void> {
+  // A TLS socket is "open" once TCP connects, before its handshake is done,
+  // so only a plain socket can be ready already.
+  if (readyEvent === "connect" && socket.readyState === "open") return Promise.resolve();
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => {
       cleanup();
@@ -208,7 +250,7 @@ function waitForConnect(socket: net.Socket, timeoutMs: number, label: string): P
 
     const cleanup = () => {
       clearTimeout(timer);
-      socket.off("connect", onConnect);
+      socket.off(readyEvent, onConnect);
       socket.off("error", onError);
       socket.off("close", onClose);
     };
@@ -225,7 +267,7 @@ function waitForConnect(socket: net.Socket, timeoutMs: number, label: string): P
       reject(new Error(`${label}: socket closed before connect`));
     };
 
-    socket.once("connect", onConnect);
+    socket.once(readyEvent, onConnect);
     socket.once("error", onError);
     socket.once("close", onClose);
   });

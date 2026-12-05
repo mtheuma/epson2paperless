@@ -3,11 +3,11 @@ import { createLogger } from "./logger.js";
 import { createPrinterTarget, getLocalIpForTarget, type PrinterTarget } from "./network.js";
 import { createKeepaliveResponder, type KeepaliveResponder } from "./keepalive.js";
 import type { PaperlessUploadOptions } from "./paperless-upload.js";
-import { detectVariant, type Variant } from "./protocol-probe.js";
+import { detectTls, detectVariant, type Variant } from "./protocol-probe.js";
 import { runEsci2Scan, runEsci2ScanOverPlain } from "./esci2/scanner.js";
 import { runEsciScan } from "./esci/scanner.js";
 import { resolveLegacyEntry } from "./esci/dialects/registry.js";
-import { runJobListCommit, runJobNumberCommit } from "./job-control.js";
+import { runJobListCommit, runJobNumberCommit, type JobControlOptions } from "./job-control.js";
 import { PID_FF680W, PID_DS575W } from "./printer-ids.js";
 import {
   isV3Request,
@@ -231,15 +231,31 @@ export function buildPushScanServerOptions(
       }
 
       try {
+        // Job control runs on the transport the scan session will use: a
+        // printer that is TLS on 1865 sends its welcome only inside TLS.
+        const jobControl: JobControlOptions = { printerIp: targetIp };
+        const overTls = await detectTls({
+          printerIp: targetIp,
+          port: 1865,
+          override: config.printerProtocol,
+          timeoutMs: 3000,
+        });
+        if (overTls) {
+          jobControl.tls = {
+            servername: String.fromCharCode(config.scanDestId),
+            certFingerprint: config.printerCertFingerprint,
+          };
+        }
+        const transport = overTls ? "TLS" : "TCP";
         if (step === "JOBW") {
-          log.debug(`${printer} JobList received — committing dummy job over TCP/1865`);
-          await runJobListCommit({ printerIp: targetIp });
+          log.debug(`${printer} JobList received — committing dummy job over ${transport}/1865`);
+          await runJobListCommit(jobControl);
         } else {
           log.debug(
             `${printer} PushScan (JobNumberIn=${info.jobNumber}) received — ` +
-              `reading selected job over TCP/1865`,
+              `reading selected job over ${transport}/1865`,
           );
-          await runJobNumberCommit({ printerIp: targetIp });
+          await runJobNumberCommit(jobControl);
         }
       } catch (err) {
         if (confirmed) throw err;

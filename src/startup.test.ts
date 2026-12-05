@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach, type MockInstance } from "vitest"
 
 vi.mock("./protocol-probe.js", () => ({
   detectVariant: vi.fn(),
+  detectTls: vi.fn(() => Promise.resolve(false)),
 }));
 vi.mock("./esci2/scanner.js", () => ({
   runEsci2Scan: vi.fn(() => Promise.resolve()),
@@ -24,7 +25,7 @@ import {
 import { PushScanRefusedError } from "./pushscan.js";
 import { createScanAdmission } from "./scan-admission.js";
 import { createInflightTracker } from "./lifecycle.js";
-import { detectVariant } from "./protocol-probe.js";
+import { detectTls, detectVariant } from "./protocol-probe.js";
 import { runEsci2Scan, runEsci2ScanOverPlain } from "./esci2/scanner.js";
 import { runEsciScan } from "./esci/scanner.js";
 import { WF3620_ENTRY } from "./esci/dialects/wf3620.js";
@@ -35,6 +36,7 @@ import type { PushScanInfo } from "./pushscan.js";
 import { PID_FF680W, PID_DS575W, PID_ET7700 } from "./printer-ids.js";
 
 const detectVariantMock = vi.mocked(detectVariant);
+const detectTlsMock = vi.mocked(detectTls);
 const runEsci2ScanMock = vi.mocked(runEsci2Scan);
 const runEsci2ScanOverPlainMock = vi.mocked(runEsci2ScanOverPlain);
 const runEsciScanMock = vi.mocked(runEsciScan);
@@ -258,6 +260,39 @@ describe("buildPushScanServerOptions", () => {
   beforeEach(() => {
     runJobListCommitMock.mockReset().mockResolvedValue(undefined);
     runJobNumberCommitMock.mockReset().mockResolvedValue(Buffer.from("0300020000020001", "hex"));
+    detectTlsMock.mockReset().mockResolvedValue(false);
+  });
+
+  it("runs job control over TLS, with the session's SNI name, when port 1865 is TLS", async () => {
+    // Issue #260: an FF-680W whose firmware serves port 1865 over TLS.
+    detectTlsMock.mockResolvedValue(true);
+    const options = buildPushScanServerOptions(
+      makeConfig({ printerIp: "203.0.113.25", scanDestId: 0x02 }),
+      undefined,
+      NO_GATE,
+    );
+
+    await options.beforeResponse?.({
+      kind: "jobList",
+      headers: "",
+      body: "",
+      xuid: "4",
+      peerAddress: "203.0.113.25",
+      onAbandon: () => {},
+      info: { ...FF680W_JOB_NUMBER_INFO, jobNumber: null },
+      capabilities: ["OfficeFormat"],
+    });
+
+    expect(detectTlsMock).toHaveBeenCalledWith({
+      printerIp: "203.0.113.25",
+      port: 1865,
+      override: "auto",
+      timeoutMs: 3000,
+    });
+    expect(runJobListCommitMock).toHaveBeenCalledWith({
+      printerIp: "203.0.113.25",
+      tls: { servername: "\x02", certFingerprint: undefined },
+    });
   });
 
   it("runs the FF-680W JOBW commit before replying to JobList", async () => {

@@ -78,6 +78,23 @@ export async function detectVariant(opts: DetectOptions): Promise<Variant> {
   return variant;
 }
 
+/**
+ * Whether the printer's port 1865 is TLS — the one question job control asks
+ * before the scan session exists. An explicit `PRINTER_PROTOCOL` answers it
+ * without touching the printer; under `auto` this runs only the probe's TLS
+ * step and shares `detectVariant`'s cache, so a TLS printer is probed once.
+ * A plain-TCP printer is probed again each time, as in `detectVariant`.
+ */
+export async function detectTls(
+  opts: Pick<DetectOptions, "printerIp" | "port" | "override" | "timeoutMs">,
+): Promise<boolean> {
+  if (opts.override !== "auto") return opts.override === "esci2";
+  if (cache.get(opts.printerIp) === "esci2") return true;
+  const isTls = await probeTls(opts.printerIp, opts.port, opts.timeoutMs);
+  if (isTls) cache.set(opts.printerIp, "esci2");
+  return isTls;
+}
+
 async function runProbe(opts: DetectOptions): Promise<Variant> {
   const { printerIp, port, timeoutMs } = opts;
 
