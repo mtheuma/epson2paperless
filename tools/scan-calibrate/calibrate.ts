@@ -77,8 +77,8 @@ async function main(): Promise<void> {
   if (sourceChannels === 1) {
     console.error(
       "That scan is single-channel greyscale, so it carries no colour cast to measure.\n" +
-        "Re-scan in colour: SCAN_COLOR_MODE unset or 'color', and no 'grayscale'\n" +
-        "SCAN_COLOR_MODE_PDF / _JPG setting for the format you scan to.",
+        "Re-scan in colour: SCAN_COLOR_MODE, and SCAN_COLOR_MODE_PDF / _JPG for the\n" +
+        "format you scan to, each unset or 'color' (not 'grayscale' or 'auto').",
     );
     process.exitCode = 1;
     return;
