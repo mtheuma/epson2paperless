@@ -869,6 +869,9 @@ describe("per-format settings (#261)", () => {
     delete process.env.SCAN_RESOLUTION_PDF;
 
     for (const [name, bad] of [
+      ["SCAN_RESOLUTION_JPG", "abc"],
+      ["SCAN_RESOLUTION_JPG", "300.5"],
+      ["SCAN_RESOLUTION_PDF", "abc"],
       ["JPEG_QUALITY_PDF", "0"],
       ["JPEG_QUALITY_JPG", "101"],
       ["JPEG_QUALITY_JPG", "high"],
@@ -883,6 +886,8 @@ describe("per-format settings (#261)", () => {
 
   it("names the global variable for a bad global value too", () => {
     for (const [name, bad] of [
+      ["SCAN_RESOLUTION", "abc"],
+      ["SCAN_RESOLUTION", "300.5"],
       ["JPEG_QUALITY", "0"],
       ["SCAN_COLOR_MODE", "colour"],
       ["POST_PROCESS", "sharpen"],

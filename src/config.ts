@@ -109,8 +109,8 @@ const scanColorModeRule = (envName: string) =>
 // rasters on legacy).
 const scanResolutionRule = (envName: string) =>
   z.coerce
-    .number()
-    .int()
+    .number(`${envName} must be a whole number 50-1200`)
+    .int(`${envName} must be a whole number 50-1200`)
     .min(50, `${envName} must be 50-1200`)
     .max(1200, `${envName} must be 50-1200`);
 
