@@ -1,4 +1,4 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import { EventEmitter } from "node:events";
 import net, { type Socket } from "node:net";
 import tls from "node:tls";
@@ -9,6 +9,7 @@ import {
   runJobListCommit,
   runJobNumberCommit,
 } from "./job-control.js";
+import { getLogLevel, setLogLevel } from "./logger.js";
 import { buildIsPacket, buildUnlockPacket } from "./protocol.js";
 import { TEST_TLS_CERT, TEST_TLS_FINGERPRINT, TEST_TLS_KEY } from "./test-support/tls-test-cert.js";
 
@@ -235,6 +236,51 @@ describe("runJobControl failures before the exchange", () => {
     } finally {
       await new Promise((resolve) => server.close(resolve));
     }
+  });
+});
+
+describe("runJobControl debug log (issue #260)", () => {
+  // The printer's side of a JOBW exchange as an FF-680W sends it. Bytes 4-5 of
+  // its IS header are 0x380c, which parseIsPacket does not return.
+  const welcome = Buffer.from("49538000380c0000000500000104000000", "hex");
+  const replies = new Map([
+    [0x2100, Buffer.from("4953a100380c00000001000006", "hex")],
+    [0x2300, Buffer.from("4953a300380c000000000000", "hex")],
+    [0x2101, Buffer.from("4953a101380c000000000000", "hex")],
+  ]);
+
+  const jobControlLines = async (level: "debug" | "info"): Promise<string[]> => {
+    const fake = new FakeJobSocket((data) => replies.get(isType(data)) ?? null);
+    const previous = getLogLevel();
+    setLogLevel(level);
+    const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
+    try {
+      const p = runJobListCommit({ printerIp: "192.0.2.9", socketFactory: () => asSocket(fake) });
+      setImmediate(() => fake.emit("data", welcome));
+      await p;
+      const marker = "[job-control] ";
+      return logSpy.mock.calls
+        .map((c) => c.map(String).join(" "))
+        .filter((line) => line.includes(marker))
+        .map((line) => line.slice(line.indexOf(marker) + marker.length));
+    } finally {
+      logSpy.mockRestore();
+      setLogLevel(previous);
+    }
+  };
+
+  it("logs each packet the printer sends whole, header included", async () => {
+    expect(await jobControlLines("debug")).toEqual([
+      "JOBW welcome: received 49538000380c0000000500000104000000",
+      "JOBW lock ack: received 4953a100380c00000001000006",
+      "JOBW reply: received 4953a300380c000000000000",
+      "JOBW unlock ack: received 4953a101380c000000000000",
+      "JOBW control transaction completed",
+    ]);
+  });
+
+  it("logs none of it above debug", async () => {
+    expect(await jobControlLines("info")).toEqual([]);
   });
 });
 

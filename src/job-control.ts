@@ -206,6 +206,13 @@ class IsPacketReader {
       this.assertSanePrefix(label);
       const packet = parseIsPacket(this.buffer);
       if (packet !== null) {
+        // The whole packet, header included: parseIsPacket returns only the
+        // type and payload. On a TLS port this log is the one place the
+        // printer's job-control replies can be read (issue #260). They are a
+        // few bytes each, and assertSanePrefix bounds a wrong one.
+        log.debug(
+          `${label}: received ${this.buffer.subarray(0, packet.totalSize).toString("hex")}`,
+        );
         this.buffer = this.buffer.subarray(packet.totalSize);
         return packet;
       }
