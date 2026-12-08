@@ -240,24 +240,43 @@ describe("runJobControl failures before the exchange", () => {
 });
 
 describe("runJobControl debug log (issue #260)", () => {
-  // The printer's side of a JOBW exchange as an FF-680W sends it. Bytes 4-5 of
-  // its IS header are 0x380c, which parseIsPacket does not return.
+  // The printer's side of an exchange as an FF-680W sends it. Bytes 4-5 of its
+  // IS header are 0x380c, which parseIsPacket does not return.
   const welcome = Buffer.from("49538000380c0000000500000104000000", "hex");
-  const replies = new Map([
-    [0x2100, Buffer.from("4953a100380c00000001000006", "hex")],
-    [0x2300, Buffer.from("4953a300380c000000000000", "hex")],
-    [0x2101, Buffer.from("4953a101380c000000000000", "hex")],
-  ]);
+  const lockAck = Buffer.from("4953a100380c00000001000006", "hex");
+  const unlockAck = Buffer.from("4953a101380c000000000000", "hex");
+  const jobwReply = Buffer.from("4953a300380c000000000000", "hex");
+  const jobrReplyHeader = Buffer.from("4953a300380c000000080000", "hex");
+  const jobrReplyPayload = Buffer.from("0300020000020001", "hex");
 
-  const jobControlLines = async (level: "debug" | "info"): Promise<string[]> => {
-    const fake = new FakeJobSocket((data) => replies.get(isType(data)) ?? null);
+  /** A printer that welcomes, acks the lock and unlock, and answers the job packet with `onJob`. */
+  const printer = (onJob: (fake: FakeJobSocket) => Buffer | null): FakeJobSocket => {
+    const fake: FakeJobSocket = new FakeJobSocket((data) => {
+      switch (isType(data)) {
+        case 0x2100:
+          return lockAck;
+        case 0x2300:
+          return onJob(fake);
+        case 0x2101:
+          return unlockAck;
+        default:
+          return null;
+      }
+    });
+    setImmediate(() => fake.emit("data", welcome));
+    return fake;
+  };
+
+  /** Runs `exchange` at `level` and returns what job control logged during it. */
+  const logged = async (
+    level: "debug" | "info",
+    exchange: () => Promise<unknown>,
+  ): Promise<string[]> => {
     const previous = getLogLevel();
     setLogLevel(level);
     const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
     try {
-      const p = runJobListCommit({ printerIp: "192.0.2.9", socketFactory: () => asSocket(fake) });
-      setImmediate(() => fake.emit("data", welcome));
-      await p;
+      await exchange();
       const marker = "[job-control] ";
       return logSpy.mock.calls
         .map((c) => c.map(String).join(" "))
@@ -269,8 +288,13 @@ describe("runJobControl debug log (issue #260)", () => {
     }
   };
 
+  const jobw = (): Promise<void> => {
+    const fake = printer(() => jobwReply);
+    return runJobListCommit({ printerIp: "192.0.2.9", socketFactory: () => asSocket(fake) });
+  };
+
   it("logs each packet the printer sends whole, header included", async () => {
-    expect(await jobControlLines("debug")).toEqual([
+    expect(await logged("debug", jobw)).toEqual([
       "JOBW welcome: received 49538000380c0000000500000104000000",
       "JOBW lock ack: received 4953a100380c00000001000006",
       "JOBW reply: received 4953a300380c000000000000",
@@ -280,7 +304,57 @@ describe("runJobControl debug log (issue #260)", () => {
   });
 
   it("logs none of it above debug", async () => {
-    expect(await jobControlLines("info")).toEqual([]);
+    expect(await logged("info", jobw)).toEqual([]);
+  });
+
+  it("logs a packet that arrives in two chunks once, whole", async () => {
+    // The JOBR reply's header and payload are separate segments on the wire.
+    const fake = printer((socket) => {
+      setTimeout(() => socket.emit("data", jobrReplyPayload), 5);
+      return jobrReplyHeader;
+    });
+    const lines = await logged("debug", () =>
+      runJobNumberCommit({ printerIp: "192.0.2.9", socketFactory: () => asSocket(fake) }),
+    );
+    expect(lines).toEqual([
+      "JOBR welcome: received 49538000380c0000000500000104000000",
+      "JOBR lock ack: received 4953a100380c00000001000006",
+      "JOBR reply: received 4953a300380c0000000800000300020000020001",
+      "JOBR unlock ack: received 4953a101380c000000000000",
+      "JOBR control transaction completed",
+    ]);
+  });
+
+  it("logs the bytes of a packet the printer never finished", async () => {
+    // The reply header declares 8 bytes; 4 arrive, then nothing.
+    const cutShort = Buffer.concat([jobrReplyHeader, jobrReplyPayload.subarray(0, 4)]);
+    const fake = printer(() => cutShort);
+    const lines = await logged("debug", () =>
+      expect(
+        runJobNumberCommit({
+          printerIp: "192.0.2.9",
+          timeoutMs: 50,
+          socketFactory: () => asSocket(fake),
+        }),
+      ).rejects.toThrow(/JOBR reply: read timeout after 50ms/),
+    );
+    expect(lines).toEqual([
+      "JOBR welcome: received 49538000380c0000000500000104000000",
+      "JOBR lock ack: received 4953a100380c00000001000006",
+      "JOBR: 16 unparsed bytes from the printer: 4953a300380c00000008000003000200",
+    ]);
+  });
+
+  it("logs the start of bytes that are not a packet at all, with their count", async () => {
+    const fake = new FakeJobSocket(() => null);
+    const lines = await logged("debug", async () => {
+      const p = runJobListCommit({ printerIp: "192.0.2.9", socketFactory: () => asSocket(fake) });
+      setImmediate(() => fake.emit("data", Buffer.alloc(100, 0x41)));
+      await expect(p).rejects.toThrow(/JOBW welcome: expected IS packet, got 4141/);
+    });
+    expect(lines).toEqual([
+      `JOBW: 100 unparsed bytes from the printer, first 64: ${"41".repeat(64)}`,
+    ]);
   });
 });
 
