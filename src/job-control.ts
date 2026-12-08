@@ -18,6 +18,9 @@ const JOB_LOCK_TIMEOUT_SECONDS = 30;
 // of bytes; anything past this signals a desynced stream, so fail fast instead
 // of blocking read() until the timeout.
 const MAX_JOB_REPLY_PAYLOAD = 65536;
+// How much of a buffer that never became a packet goes in the debug log.
+// Unlike a packet, it has no length the reader has checked.
+const MAX_UNPARSED_BYTES_LOGGED = 64;
 
 export type JobControlSocketFactory = (host: string, port: number) => net.Socket;
 
@@ -174,7 +177,7 @@ async function runJobControl(
     }
     throw err;
   } finally {
-    reader.dispose();
+    reader.dispose(label);
   }
 }
 
@@ -206,6 +209,13 @@ class IsPacketReader {
       this.assertSanePrefix(label);
       const packet = parseIsPacket(this.buffer);
       if (packet !== null) {
+        // The whole packet, header included: parseIsPacket returns only the
+        // type and payload. On a TLS port this log is the one place the
+        // printer's job-control replies can be read (issue #260). They are a
+        // few bytes each, and assertSanePrefix bounds a wrong one.
+        log.debug(
+          `${label}: received ${this.buffer.subarray(0, packet.totalSize).toString("hex")}`,
+        );
         this.buffer = this.buffer.subarray(packet.totalSize);
         return packet;
       }
@@ -218,7 +228,21 @@ class IsPacketReader {
     }
   }
 
-  dispose(): void {
+  /**
+   * Drops the buffer. Bytes still in it never became a packet: a wrong prefix,
+   * a packet cut short by a timeout or a close, or something sent after the
+   * last packet read. They go to the debug log first, or it would say nothing
+   * about them.
+   */
+  dispose(label: string): void {
+    const left = this.buffer.length;
+    if (left > 0) {
+      const shown = this.buffer.subarray(0, MAX_UNPARSED_BYTES_LOGGED).toString("hex");
+      const first = left > MAX_UNPARSED_BYTES_LOGGED ? `, first ${MAX_UNPARSED_BYTES_LOGGED}` : "";
+      log.debug(
+        `${label}: ${left} unparsed byte${left === 1 ? "" : "s"} from the printer${first}: ${shown}`,
+      );
+    }
     this.buffer = Buffer.alloc(0);
   }
 
