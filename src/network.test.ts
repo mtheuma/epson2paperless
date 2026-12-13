@@ -13,8 +13,7 @@ import { createPrinterTarget, getLocalIpForTarget, normalizeIPv4 } from "./netwo
  */
 class FakeUdpSocket extends EventEmitter {
   private behavior:
-    | { kind: "success"; localAddress: string }
-    | { kind: "error"; code: string; message: string };
+    { kind: "success"; localAddress: string } | { kind: "error"; code: string; message: string };
   closed = false;
   connectCalls: { port: number; host: string }[] = [];
 

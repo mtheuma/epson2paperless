@@ -450,8 +450,7 @@ export interface RunScanSessionOpts<Ctx> {
 }
 
 export type RunScanSessionResult<Ctx> =
-  | { ok: true; finalCtx: Ctx }
-  | { ok: false; reason: Error; finalCtx?: Ctx };
+  { ok: true; finalCtx: Ctx } | { ok: false; reason: Error; finalCtx?: Ctx };
 
 export async function runScanSession<Ctx>(
   opts: RunScanSessionOpts<Ctx>,

@@ -83,7 +83,7 @@ function readPrinterPayloads(path: string): Buffer[] {
   const stream = Buffer.concat(chunks);
 
   const payloads: Buffer[] = [];
-  for (let off = 0; off + 12 <= stream.length; ) {
+  for (let off = 0; off + 12 <= stream.length;) {
     if (stream.toString("latin1", off, off + 2) !== "IS") {
       throw new Error(`readPrinterPayloads: IS framing lost at byte ${off} of ${path}`);
     }
