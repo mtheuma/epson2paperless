@@ -28,12 +28,7 @@
 import type { ColourLook } from "./colour-look.js";
 
 export type GammaClassName =
-  | "et4950-stock"
-  | "xp7100-jpg"
-  | "xp7100-pdf"
-  | "et4800-stock"
-  | "ff680w-adf"
-  | "ds575w-mono";
+  "et4950-stock" | "xp7100-jpg" | "xp7100-pdf" | "et4800-stock" | "ff680w-adf" | "ds575w-mono";
 
 export const GAMMA_CLASSES: Readonly<Record<GammaClassName, Buffer>> = {
   "et4950-stock": Buffer.from(

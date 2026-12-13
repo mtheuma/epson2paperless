@@ -24,8 +24,7 @@ export interface ColourPair {
 }
 
 export type ColourPairVerdict =
-  | { valid: true; kind: ColourLook | "soc-style" }
-  | { valid: false; reason: string };
+  { valid: true; kind: ColourLook | "soc-style" } | { valid: false; reason: string };
 
 export function checkColourPair(pair: ColourPair): ColourPairVerdict {
   const toneCurve = GAMMA_CLASS_LOOK[pair.gamma];

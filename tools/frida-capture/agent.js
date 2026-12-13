@@ -76,7 +76,7 @@ function typeFromPacketHeader(packetPtr, packetLen) {
 function looksLikeIsHeader(packetPtr, packetLen) {
   // A buffer "looks like" an IS header if it's at least 12 bytes and starts with "IS".
   if (packetLen < 12) return false;
-  return packetPtr.readU8() === 0x49 /* 'I' */ && packetPtr.add(1).readU8() === 0x53 /* 'S' */;
+  return packetPtr.readU8() === 0x49 /* 'I' */ && packetPtr.add(1).readU8() === 0x53; /* 'S' */
 }
 
 function sendError(hook, err) {

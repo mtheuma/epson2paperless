@@ -14,11 +14,7 @@
 import type { ColourLook } from "./colour-look.js";
 
 export type CmxClassName =
-  | "et2750-um08"
-  | "xp7100-jpg"
-  | "xp7100-pdf"
-  | "et4800-um08"
-  | "identity-um08";
+  "et2750-um08" | "xp7100-jpg" | "xp7100-pdf" | "et4800-um08" | "identity-um08";
 
 const ET2750_UM08 = Buffer.from("23434d58554d303868303039200000002000000020000000", "hex");
 
