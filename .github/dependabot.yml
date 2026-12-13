@@ -12,10 +12,23 @@ updates:
       prefix: chore
       include: scope
     groups:
+      # vitest and its @vitest/* companions must share one version, so
+      # they always move together, major updates included. Listed first:
+      # a dependency joins the first group it matches.
+      vitest:
+        patterns:
+          - vitest
+          - "@vitest/*"
       npm-minor-patch:
         update-types:
           - minor
           - patch
+    ignore:
+      # A TypeScript major needs typescript-eslint to support it first;
+      # take it by hand when it does.
+      - dependency-name: typescript
+        update-types:
+          - version-update:semver-major
 
   - package-ecosystem: github-actions
     directory: /
