@@ -13,13 +13,17 @@ updates:
       include: scope
     groups:
       # vitest and its @vitest/* companions must share one version, so
-      # they always move together, major updates included. Listed first:
-      # a dependency joins the first group it matches.
+      # they always move together, major updates included. They are
+      # excluded from npm-minor-patch below, which would otherwise
+      # claim them.
       vitest:
         patterns:
           - vitest
           - "@vitest/*"
       npm-minor-patch:
+        exclude-patterns:
+          - vitest
+          - "@vitest/*"
         update-types:
           - minor
           - patch
