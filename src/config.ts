@@ -196,7 +196,16 @@ export const configSchema = z
     // The 60 s default matches the legacy ESC/I graph.
     esci2TimeoutMs: z.coerce.number().int().min(1000).default(60000),
     paperlessUrl: z.string().url("PAPERLESS_URL must be a valid URL").optional(),
-    paperlessToken: z.string().optional(),
+    // Checked here because fetch rejects a header holding a line break with an
+    // error that quotes the whole value, which the upload path would then log.
+    paperlessToken: z
+      .string()
+      .trim()
+      .regex(
+        /^[\x20-\x7e]*$/,
+        "PAPERLESS_TOKEN (or the contents of PAPERLESS_TOKEN_FILE) must be a single line of printable ASCII characters",
+      )
+      .optional(),
     paperlessDeleteAfterUpload: z.boolean().default(true),
     printerCertFingerprint: z
       .string()
