@@ -413,6 +413,7 @@ twoPhaseRead(
       optionalSegments: ctx.entry.optionalSegments,
       adfDuplex: ctx.entry.adfDuplex,
       paraProfile: ctx.entry.paraProfile,
+      adfCrpSegments: ctx.entry.adfCrpSegments,
       sourceDetection: ctx.entry.sourceDetection,
       duplexBackRotated: ctx.entry.duplexBackRotated,
     });

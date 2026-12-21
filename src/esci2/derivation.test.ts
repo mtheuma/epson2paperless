@@ -61,9 +61,24 @@ describe("deriveCapabilities — rules", () => {
       adfDuplex: true,
       optionalSegments: { qit: true, cct: false },
       paraProfile: "adf-crp",
+      adfCrpSegments: { dfl1: false, crp: false },
       sourceDetection: "fixed-adf",
       duplexBackRotated: true,
     });
+  });
+
+  it("DFL1 and #CRP are sent only when CAPA lists them", () => {
+    expect(derive(NO_INFO, ascii("#ADFDFL1DFL3#CRPRANGi-000020d020"))).toEqual(
+      expect.objectContaining({ dfl1: true, crp: true }),
+    );
+    expect(derive(NO_INFO, ascii("#ADFDFL1#ADFLDF "))).toEqual(
+      expect.objectContaining({ dfl1: true, crp: false }),
+    );
+    // The ES-C320W (issue #212): no double-feed level, and #CR2RANG, not #CRP.
+    expect(derive(NO_INFO, ascii("#ADFLDF #ADFNSDF#ADFCRP #CR2RANGi-000200d200"))).toEqual(
+      expect.objectContaining({ dfl1: false, crp: false }),
+    );
+    expect(derive(NO_INFO, ascii("#ADFDFL3"))).toEqual(expect.objectContaining({ dfl1: false }));
   });
 });
 
