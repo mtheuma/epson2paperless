@@ -12,6 +12,8 @@
 export const PID_FF680W = "PID 016B";
 export const PID_DS575W = "PID 0169";
 
+export const PID_ESC320W = "PID 0190";
+
 // ET-7700 (A4 EcoTank Photo, ESC/I-2 over plain TCP — issue #145). Verified
 // from the reporter's pcap: the push-scan SOAP carries
 // `<ProductNameIn>PID 112B</ProductNameIn>`, matching the PRD in the CAPA

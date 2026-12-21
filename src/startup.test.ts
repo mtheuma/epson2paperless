@@ -34,7 +34,7 @@ import { runJobListCommit, runJobNumberCommit } from "./job-control.js";
 import { makeConfig } from "./test-support/make-config.js";
 import type { PaperlessUploadOptions } from "./paperless-upload.js";
 import type { PushScanInfo } from "./pushscan.js";
-import { PID_FF680W, PID_DS575W, PID_ET7700 } from "./printer-ids.js";
+import { PID_FF680W, PID_DS575W, PID_ESC320W, PID_ET7700 } from "./printer-ids.js";
 
 const detectVariantMock = vi.mocked(detectVariant);
 const detectTlsMock = vi.mocked(detectTls);
@@ -290,6 +290,32 @@ describe("buildPushScanServerOptions", () => {
       override: "auto",
       timeoutMs: 1000,
     });
+    expect(runJobListCommitMock).toHaveBeenCalledWith({
+      printerIp: "203.0.113.25",
+      tls: { servername: "\x02", certFingerprint: undefined },
+    });
+  });
+
+  it("runs JOBW over TLS for the ES-C320W, whose job control is confirmed (issue #212)", async () => {
+    // Its v3 JobList is followed by a PushScan only once JOBW has run.
+    detectTlsMock.mockResolvedValue(true);
+    const options = buildPushScanServerOptions(
+      makeConfig({ printerIp: "203.0.113.25", scanDestId: 0x02 }),
+      undefined,
+      NO_GATE,
+    );
+
+    await options.beforeResponse?.({
+      kind: "jobList",
+      headers: "",
+      body: "",
+      xuid: "4",
+      peerAddress: "203.0.113.25",
+      onAbandon: () => {},
+      info: { ...FF680W_JOB_NUMBER_INFO, productName: PID_ESC320W, jobNumber: null },
+      capabilities: ["OfficeFormat", "PanelData=0110"],
+    });
+
     expect(runJobListCommitMock).toHaveBeenCalledWith({
       printerIp: "203.0.113.25",
       tls: { servername: "\x02", certFingerprint: undefined },

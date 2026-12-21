@@ -16,7 +16,7 @@ import { runEsci2Scan, runEsci2ScanOverPlain } from "./esci2/scanner.js";
 import { runEsciScan } from "./esci/scanner.js";
 import { resolveLegacyEntry } from "./esci/dialects/registry.js";
 import { runJobListCommit, runJobNumberCommit, type JobControlOptions } from "./job-control.js";
-import { PID_FF680W, PID_DS575W } from "./printer-ids.js";
+import { PID_FF680W, PID_DS575W, PID_ESC320W } from "./printer-ids.js";
 import {
   isV3Request,
   PushScanRefusedError,
@@ -159,13 +159,14 @@ function jobControlFor(kind: PushScanRequestKind, info: PushScanInfo): JobContro
   return null;
 }
 
-// Printers whose job-control exchange is confirmed on the wire: the FF-680W
-// and its DS-575W sibling (issue #128). For them a job-control failure is
-// answered with the protocol ERROR. For a v3 request from any other printer,
-// job control is inferred from the request, so a failure there warns and the scan carries on.
-// Mirrors V3_KEEPALIVE_PRODUCTS in keepalive.ts — separate axis, shared
-// membership today (see printer-ids.ts).
-const CONFIRMED_JOB_CONTROL_PRODUCTS = new Set([PID_FF680W, PID_DS575W]);
+// Printers whose job-control exchange is confirmed on the wire: the FF-680W,
+// its DS-575W sibling (issue #128), and the ES-C320W (issue #212). For them a
+// job-control failure is answered with the protocol ERROR. For a v3 request
+// from any other printer, job control is inferred from the request, so a
+// failure there warns and the scan carries on. V3_KEEPALIVE_PRODUCTS in
+// keepalive.ts is a separate axis (see printer-ids.ts): the ES-C320W isn't in
+// it, its announcement asks for Ver and so gets v3 anyway.
+const CONFIRMED_JOB_CONTROL_PRODUCTS = new Set([PID_FF680W, PID_DS575W, PID_ESC320W]);
 
 function hasConfirmedJobControl(productName: string | null): boolean {
   return productName !== null && CONFIRMED_JOB_CONTROL_PRODUCTS.has(productName);
@@ -304,10 +305,11 @@ export function buildPushScanServerOptions(
         const overTls = await detectTls(probe);
         if (overTls && !confirmed) {
           // Job control over TLS is seen on the wire for the FF-680W (issue
-          // #260); the DS-575W, its sibling, is taken to match. For a printer
-          // whose job control is merely inferred, the plain attempt never got
-          // a welcome from a TLS port, so the scan has always carried on
-          // without it; keep that, without sending an untested write to it.
+          // #260) and the ES-C320W (issue #212); the DS-575W, the FF-680W's
+          // sibling, is taken to match. For a printer whose job control is
+          // merely inferred, the plain attempt never got a welcome from a TLS
+          // port, so the scan has always carried on without it; keep that,
+          // without sending an untested write to it.
           const skipped = `${printer} ${step} skipped — port 1865 is TLS and job control is inferred`;
           if (skippedJobControl.has(info.productName)) {
             log.debug(skipped);

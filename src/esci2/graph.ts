@@ -934,6 +934,14 @@ function settlePreParaStatus(
     });
   }
   const judgement = judgeStatusErrors(errors, ctx.source);
+  if (
+    "blocking" in judgement &&
+    judgement.blocking === "ADF PE" &&
+    holdsPaperUntilScanStarts(ctx.infoBody)
+  ) {
+    log.debug(`${state}: ADF paper empty before PARA, as this scanner reports until it feeds`);
+    return undefined;
+  }
   if ("blocking" in judgement) {
     // The printer named the cause itself, so an early-stopped init poll
     // isn't blamed for it (nameInitPollEarlyStop).
@@ -947,6 +955,14 @@ function settlePreParaStatus(
   }
   if (judgement.warnings.length > 0) warnOnOtherUnitErrors(ctx, judgement.warnings);
   return undefined;
+}
+
+/** Scanners (INFO product name) that report ADF paper empty until the scan starts (issue #212). */
+const PAPER_HELD_UNTIL_SCAN_STARTS = new Set(["ES-C320W"]);
+
+function holdsPaperUntilScanStarts(infoBody: Buffer): boolean {
+  const name = parseInfoTokens(infoBody).prdName;
+  return name !== null && PAPER_HELD_UNTIL_SCAN_STARTS.has(name);
 }
 
 /** What to do about a printer error, by its unit and code ("ADF PJ"). */

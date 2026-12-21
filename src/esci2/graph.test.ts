@@ -2439,6 +2439,25 @@ describe("esci2Graph — generic dialect", () => {
       expect(ctx.source).toBe("adf");
     });
 
+    it("ADF paper empty doesn't stop the ES-C320W, which reports it until it feeds", () => {
+      // Shaped on the ES-C320W's INIT1 replies (issue #212): ADF-only, so
+      // fixed to the ADF. Any other ADF-only printer still stops.
+      const info = (name: string) =>
+        Buffer.from(`#ADFTYPEFEED#ADFDPLX1SCN#ADFAREAd850i0001550#PRDh008${name}`, "ascii");
+      const capa = Buffer.from(
+        "#ADFDPLX#ADFCRP #FMTLISTJPG #GMMLISTUG10UG18#CMXLISTUNITUM08" +
+          "#RSMLISTd200d300d600#RSSLISTd200d300d600#ADFRSMSLISTd200d300d600",
+        "ascii",
+      );
+      const empty = [statHeader(12), Buffer.from("#ERRADF PE  ")] as const;
+      const escan = statusBeforePara(...empty, { info: info("ES-C320W"), capa });
+      expect(escan.ctx.entry?.sourceDetection).toBe("fixed-adf");
+      expect("next" in escan.result && escan.result.next).toBe("PARA");
+      expect(escan.ctx.source).toBe("adf");
+      const other = statusBeforePara(...empty, { info: info("ES-X999W"), capa });
+      expect("error" in other.result && other.result.error.message).toMatch(/\(ADF PE\)/);
+    });
+
     it("an ADF error other than paper empty → ADF, and it ends the session before PARA", () => {
       const { ctx, result } = statusBeforePara(statHeader(12), Buffer.from("#ERRADF PJ  "));
       expect(ctx.source).toBe("adf");
