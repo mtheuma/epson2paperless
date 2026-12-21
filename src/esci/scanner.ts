@@ -106,7 +106,7 @@ export async function runEsciScan(
     fs.accessSync(tempBase, fs.constants.W_OK);
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
-    throw new Error(`Failed to create session temp dir under ${tempBase}: ${msg}`);
+    throw new Error(`Failed to create session temp dir under ${tempBase}: ${msg}`, { cause: err });
   }
 
   // Reject an ESCI_FORCE_SOURCE a fixed-flatbed dialect can't service before
