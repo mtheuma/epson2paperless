@@ -1,7 +1,14 @@
 import { afterEach, beforeEach, describe, it, expect, vi } from "vitest";
 import { EventEmitter } from "node:events";
 import { runScanSession, type SessionTransport } from "../scan-session.js";
-import { esci2Graph, ESCI2_REPLY_SIZE, ESCI2_TIMEOUT_MS, nameInitPollEarlyStop } from "./graph.js";
+import {
+  esci2Graph,
+  ESCI2_REPLY_SIZE,
+  ESCI2_TIMEOUT_MS,
+  escapeBody,
+  nameInitPollEarlyStop,
+  redactSerial,
+} from "./graph.js";
 import { buildEsci2Command } from "./commands.js";
 import { buildFsX } from "../commands-fs.js";
 import { applyEntrySourceOverride } from "./dialects/dispatch.js";
@@ -2516,5 +2523,35 @@ describe("esci2Graph — generic dialect", () => {
     } finally {
       warn.mockRestore();
     }
+  });
+});
+
+describe("escapeBody", () => {
+  it("keeps printable ASCII and escapes every other byte as \\xNN", () => {
+    const body = Buffer.concat([
+      Buffer.from("#ADFCRP SKEW", "ascii"),
+      Buffer.from([0x00, 0x0a, 0xff, 0x7f]),
+    ]);
+    expect(escapeBody(body)).toBe("#ADFCRP SKEW\\x00\\x0a\\xff\\x7f");
+  });
+});
+
+describe("redactSerial", () => {
+  const ascii = (text: string) => Buffer.from(text, "latin1");
+
+  it("overwrites the serial's bytes with *, keeping every length", () => {
+    const info = ascii("#DSZi0001536#S/Nh010ABC1234567\x00\x00\x02\x00\x00\x00#AFM#DFMd100");
+    expect(redactSerial(info).toString("latin1")).toBe(
+      "#DSZi0001536#S/Nh010****************#AFM#DFMd100",
+    );
+  });
+
+  it("leaves a body without a serial as it is", () => {
+    const info = ascii("#ADFAREAd850i0001550#PRDh008ES-C320W");
+    expect(redactSerial(info)).toBe(info);
+  });
+
+  it("stops at the end of a truncated body", () => {
+    expect(redactSerial(ascii("#S/Nh010ABC1")).toString("latin1")).toBe("#S/Nh010****");
   });
 });

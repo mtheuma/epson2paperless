@@ -50,6 +50,36 @@ import { createLogger } from "../logger.js";
 const log = createLogger("scanner-esci2");
 
 /**
+ * A reply or command body as one log-safe string: printable ASCII as-is,
+ * every other byte as `\xNN`. For the debug dumps of the raw INFO, CAPA and
+ * PARA bodies, which an untested model's report needs verbatim.
+ */
+export function escapeBody(body: Buffer): string {
+  return body
+    .toString("latin1")
+    .replace(/[^\x20-\x7e]/g, (c) => `\\x${c.charCodeAt(0).toString(16).padStart(2, "0")}`);
+}
+
+const SERIAL_SEGMENT = "#S/Nh";
+
+/**
+ * An INFO body with its serial number (`#S/Nh` + three hex digits of length,
+ * then that many bytes) overwritten with `*`, so a debug log pasted into a
+ * public issue doesn't carry it. Lengths are kept, so the dump stays
+ * byte-aligned with the reply.
+ */
+export function redactSerial(info: Buffer): Buffer {
+  const at = info.indexOf(SERIAL_SEGMENT, 0, "latin1");
+  if (at === -1) return info;
+  const lengthAt = at + SERIAL_SEGMENT.length;
+  const length = Number.parseInt(info.toString("latin1", lengthAt, lengthAt + 3), 16);
+  if (!Number.isInteger(length)) return info;
+  const out = Buffer.from(info);
+  out.fill("*", lengthAt + 3, Math.min(lengthAt + 3 + length, out.length));
+  return out;
+}
+
+/**
  * Per-session mutable state threaded through every transition. The engine
  * owns the page-index + back-page-indices + sessionTempDir bookkeeping;
  * everything here is ESC/I-2-protocol-specific.
@@ -386,6 +416,11 @@ twoPhaseRead(
     const fingerprint = computeCapaFingerprint(body);
     const capaTokens = parseCapaTokens(body);
     ctx.capaTokens = capaTokens;
+    // Before dialect resolution, so the dump survives a resolve that throws.
+    log.debug(
+      `Raw INFO body (${ctx.infoBody.length} B): ${escapeBody(redactSerial(ctx.infoBody))}`,
+    );
+    log.debug(`Raw CAPA body (${body.length} B): ${escapeBody(body)}`);
     let info: InfoTokens;
     let resolved: ResolvedDialect;
     try {
@@ -825,6 +860,7 @@ function buildParaSend(ctx: Esci2Ctx): Buffer[] {
     ...genericParaFields(ctx.entry!),
   };
   const paraPayload = composePara(spec);
+  log.debug(`PARA body (${paraPayload.length} B): ${escapeBody(paraPayload)}`);
   return [
     buildPassthruPacket(buildParaHeader(paraPayload.length), 0),
     buildPassthruPacket(paraPayload, ESCI2_REPLY_SIZE),
