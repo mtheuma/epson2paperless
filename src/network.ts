@@ -66,6 +66,7 @@ export async function createPrinterTarget(
         if (addresses.size === 0) {
           throw new Error(
             `Cannot resolve PRINTER_HOSTNAME=${config.printerHostname} to IPv4: ${err instanceof Error ? err.message : String(err)}`,
+            { cause: err },
           );
         }
         log.warn(
