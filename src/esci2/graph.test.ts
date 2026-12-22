@@ -18,6 +18,7 @@ import {
   buildIsPacket,
   buildPassthruPacket,
   buildPurereadPacket,
+  buildUnlockPacket,
   parseIsPacket,
 } from "../protocol.js";
 import { parseCapaTokens, parseStatErrors } from "./capabilities.js";
@@ -568,7 +569,7 @@ describe("esci2Graph T24 — MODE_SWITCH / POST_MODE_STAT / PARA / TRDT / IMG_ME
     }
   });
 
-  it("IMG_META errors on #ERR token", () => {
+  it("IMG_META closes the job on #ERR token, draining the declared body first", () => {
     const state = esci2Graph.states.IMG_META;
     expect(state.kind).toBe("decision");
     if (state.kind === "decision") {
@@ -576,7 +577,8 @@ describe("esci2Graph T24 — MODE_SWITCH / POST_MODE_STAT / PARA / TRDT / IMG_ME
       // 12-byte header + #ERR token
       const payload = Buffer.from("IMG x0000020#ERRADF ", "ascii");
       const result = state.decide(ctx, { type: 0xa000, payload });
-      expect("error" in result).toBe(true);
+      expect(result).toEqual({ next: "ABORT_DRAIN", send: buildPurereadPacket(0x20) });
+      expect(ctx.abortError?.message).toMatch(/#ERRADF/);
     }
   });
 
@@ -584,9 +586,10 @@ describe("esci2Graph T24 — MODE_SWITCH / POST_MODE_STAT / PARA / TRDT / IMG_ME
     const state = esci2Graph.states.IMG_META;
     if (state.kind !== "decision") throw new Error("IMG_META not a decision");
     const outcome = (tokens: string) => {
+      const ctx = makeCtx();
       const payload = Buffer.from(`IMG x0000020${tokens}`.padEnd(64, "#---").slice(0, 64));
-      const result = state.decide(makeCtx(), { type: 0xa000, payload });
-      return "error" in result ? result.error.message : result.next;
+      const result = state.decide(ctx, { type: 0xa000, payload });
+      return ctx.abortError?.message ?? ("next" in result ? result.next : result.error.message);
     };
     // A jammed ADF mid-scan.
     expect(outcome("#errADF PJ  ")).toBe(
@@ -596,6 +599,48 @@ describe("esci2Graph T24 — MODE_SWITCH / POST_MODE_STAT / PARA / TRDT / IMG_ME
       /^IMG_META: the scanner is in use by another client \(RSVD\)/,
     );
     expect(outcome("#pst#typIMGF")).toBe("IMG_DATA");
+  });
+
+  it("closes the job after a mid-transfer error: STAT until cleared and ready, FIN, UNLOCK", () => {
+    const stat = esci2Graph.states.ABORT_STAT;
+    const drain = esci2Graph.states.ABORT_STAT_DRAIN;
+    const fin = esci2Graph.states.ABORT_FIN;
+    const unlock = esci2Graph.states.ABORT_UNLOCKING;
+    if (
+      stat.kind !== "decision" ||
+      drain.kind !== "decision" ||
+      fin.kind !== "decision" ||
+      unlock.kind !== "decision"
+    ) {
+      throw new Error("unexpected state kinds");
+    }
+    const STAT = buildPassthruPacket(buildEsci2Command("STAT"), ESCI2_REPLY_SIZE);
+    const jam = new Error("IMG_META: the printer reported an error (ADF PPRT)");
+    const ctx = makeCtx({ abortError: jam });
+    // The ES-C320W's status replies while its jam is cleared (issue #212).
+    const poll = (header: string, body: string) => {
+      const reply = Buffer.from(header.padEnd(64, "#---").slice(0, 64));
+      expect(stat.decide(ctx, { type: 0xa000, payload: reply })).toEqual({
+        next: "ABORT_STAT_DRAIN",
+        send: buildPurereadPacket(0x0c),
+      });
+      return drain.decide(ctx, { type: 0xa000, payload: Buffer.from(body) });
+    };
+    const again = { next: "ABORT_STAT", send: STAT, delayMs: 1000 };
+    expect(poll("STATx000000C", "#ERRADF PPRT")).toEqual(again);
+    expect(poll("STATx000000C#nrdBUSY", "#ERRADF PE  ")).toEqual(again);
+    expect(poll("STATx000000C", "#ERRADF PE  ")).toEqual({
+      next: "ABORT_FIN",
+      send: buildPassthruPacket(buildEsci2Command("FIN"), ESCI2_REPLY_SIZE),
+    });
+
+    const finReply = Buffer.from("FIN x0000000".padEnd(64, "#---"));
+    expect(fin.decide(ctx, { type: 0xa000, payload: finReply })).toEqual({
+      next: "ABORT_UNLOCKING",
+      delayMs: 1000,
+    });
+    expect(unlock.onEnter?.(ctx)).toEqual(buildUnlockPacket());
+    expect(unlock.decide(ctx, { type: 0xa101, payload: Buffer.alloc(0) })).toEqual({ error: jam });
   });
 
   it("IMG_META sets ctx fields and advances to IMG_DATA", () => {

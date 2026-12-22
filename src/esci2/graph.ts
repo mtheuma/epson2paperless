@@ -134,6 +134,10 @@ export interface Esci2Ctx {
    * the settings exchange is blamed on it (`nameInitPollEarlyStop`).
    */
   initPollEarlyStop?: { cycle: number; reply: string };
+  /** A mid-transfer printer error, reported once the job is closed (`closeJobAfter`). */
+  abortError?: Error;
+  abortStatusReply?: Buffer;
+  abortStatusPolls?: number;
   /** Resolved dialect post-INIT1 (model override or generic, plus its capability fields), drives PARA build + init-poll count + source detection. Undefined until INIT1 completes. */
   entry: Dialect | undefined;
   /** Whether the session runs the generic dialect (no model override matched). */
@@ -985,7 +989,7 @@ function stopOnReplyHeader(
   ctx: Esci2Ctx,
   state: string,
   header: Esci2ReplyHeader,
-): TransitionResult<Esci2Ctx> | undefined {
+): { error: Error } | undefined {
   let reason: string;
   if (header.notReady === "RSVD") {
     reason =
@@ -1180,11 +1184,12 @@ g.state(
       return { error: new Error("IMG_META: unparseable reply header") };
     }
     const stopped = stopOnReplyHeader(ctx, "IMG_META", header);
-    if (stopped) return stopped;
+    if (stopped) return closeJobAfter(ctx, stopped.error, header.length);
     const tokens = header.tokens;
     // A status-style #ERR token in an image reply ends the scan too.
     if (tokens.has("ERR")) {
-      return { error: new Error(`IMG_META: printer error token #ERR${tokens.get("ERR")}`) };
+      const error = new Error(`IMG_META: printer error token #ERR${tokens.get("ERR")}`);
+      return closeJobAfter(ctx, error, header.length);
     }
     ctx.imgChunkSize = header.length;
     ctx.pageSide = tokens.get("typ") === "IMGB" ? "back" : "front";
@@ -1261,6 +1266,91 @@ g.state(
     };
   }),
 );
+
+/**
+ * After a mid-transfer error, closes the job before failing: STAT until the
+ * error is cleared and the scanner is ready, then FIN, then UNLOCK. A FIN
+ * sent while the sheet is still jammed, or no FIN at all, leaves the
+ * ES-C320W stuck until power-cycled (issue #212).
+ */
+function closeJobAfter(
+  ctx: Esci2Ctx,
+  error: Error,
+  declaredLength: number,
+): TransitionResult<Esci2Ctx> {
+  ctx.abortError = error;
+  ctx.abortStatusPolls = 0;
+  log.info(`${error.message} — waiting for it to be cleared before ending the scan`);
+  if (declaredLength > 0) {
+    return { next: "ABORT_DRAIN", send: buildPurereadPacket(declaredLength) };
+  }
+  return { next: "ABORT_STAT", send: ABORT_STAT_SEND };
+}
+
+const ABORT_STAT_SEND = buildPassthruPacket(buildEsci2Command("STAT"), ESCI2_REPLY_SIZE);
+const ABORT_FIN_SEND = buildPassthruPacket(buildEsci2Command("FIN"), ESCI2_REPLY_SIZE);
+const ABORT_POLL_MS = 1000;
+const ABORT_MAX_POLLS = 300;
+const ABORT_UNLOCK_DELAY_MS = 1000;
+
+/** Asks again while the status reports an error (paper empty aside) or BUSY / WUP. */
+function waitForErrorCleared(ctx: Esci2Ctx, parts: Buffer[]): TransitionResult<Esci2Ctx> {
+  const header = parseEsci2ReplyHeader(parts[0]);
+  const judgement = judgeStatusErrors(
+    parts.flatMap((part) => parseStatErrors(part)),
+    ctx.source,
+  );
+  const stillFailing =
+    (header?.error ?? null) !== null ||
+    ("blocking" in judgement && !judgement.blocking.endsWith(" PE")) ||
+    header?.notReady === "BUSY" ||
+    header?.notReady === "WUP";
+  ctx.abortStatusPolls = (ctx.abortStatusPolls ?? 0) + 1;
+  if (stillFailing && ctx.abortStatusPolls < ABORT_MAX_POLLS) {
+    return { next: "ABORT_STAT", send: ABORT_STAT_SEND, delayMs: ABORT_POLL_MS };
+  }
+  return { next: "ABORT_FIN", send: ABORT_FIN_SEND };
+}
+
+g.state("ABORT_DRAIN", { on: { 0xa000: { next: "ABORT_STAT", send: ABORT_STAT_SEND } } });
+
+g.state(
+  "ABORT_STAT",
+  decision<Esci2Ctx>((ctx, packet) => {
+    const typeGuard = expectIsType(packet, 0xa000, "ABORT_STAT");
+    if (typeGuard) return typeGuard;
+    const length = parseEsci2ReplyHeader(packet.payload)?.length ?? 0;
+    if (length > 0) {
+      ctx.abortStatusReply = packet.payload;
+      return { next: "ABORT_STAT_DRAIN", send: buildPurereadPacket(length) };
+    }
+    return waitForErrorCleared(ctx, [packet.payload]);
+  }),
+);
+
+g.state(
+  "ABORT_STAT_DRAIN",
+  decision<Esci2Ctx>((ctx, packet) => {
+    const typeGuard = expectIsType(packet, 0xa000, "ABORT_STAT_DRAIN");
+    if (typeGuard) return typeGuard;
+    return waitForErrorCleared(ctx, [ctx.abortStatusReply ?? Buffer.alloc(0), packet.payload]);
+  }),
+);
+
+// The scanner sends ScanEnd shortly after FIN; UNLOCK waits a second for it.
+g.state(
+  "ABORT_FIN",
+  decision<Esci2Ctx>((_ctx, packet) => {
+    const typeGuard = expectIsType(packet, 0xa000, "ABORT_FIN");
+    if (typeGuard) return typeGuard;
+    return { next: "ABORT_UNLOCKING", delayMs: ABORT_UNLOCK_DELAY_MS };
+  }),
+);
+
+g.state("ABORT_UNLOCKING", {
+  ...decision<Esci2Ctx>((ctx) => ({ error: ctx.abortError! })),
+  onEnter: () => buildUnlockPacket(),
+});
 
 // IMG_DATA: decision on received image chunk.
 // - Validates chunk length against ctx.imgChunkSize.
