@@ -7,11 +7,10 @@
 // membership today (a future scanner could need one without the other).
 // What's shared is the identifier, not the policy.
 //
-// The two below are the button-only DS-family scanners: the FastFoto FF-680W and
-// its DS-575W document-scanner sibling.
+// The three below are the button-only scanners: the FastFoto FF-680W, its
+// DS-575W document-scanner sibling, and the ES-C320W.
 export const PID_FF680W = "PID 016B";
 export const PID_DS575W = "PID 0169";
-
 export const PID_ESC320W = "PID 0190";
 
 // ET-7700 (A4 EcoTank Photo, ESC/I-2 over plain TCP — issue #145). Verified

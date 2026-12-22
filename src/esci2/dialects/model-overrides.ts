@@ -166,9 +166,9 @@ export interface CapabilityFields {
   paraProfile: ParaProfile;
   /**
    * Whether an adf-crp PARA carries the `DFL1` flag in its `#ADFCRP` prefix
-   * and the `#CRPi0000000` segment: each only when CAPA lists it, as Epson's
-   * driver does. The ES-C320W lists neither and answers a PARA with either
-   * one `#parFAIL` (issue #212). Unused by the standard profile.
+   * and the `#CRPi0000000` segment: each only when CAPA lists it. The
+   * ES-C320W lists neither and answers a PARA with either one `#parFAIL`
+   * (issue #212). Unused by the standard profile.
    */
   adfCrpSegments: { dfl1: boolean; crp: boolean };
   /** How the session learns its source. */

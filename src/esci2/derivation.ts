@@ -66,7 +66,7 @@ const RULES: {
   dfl1: (_info, capa) =>
     capa.segments.some((s) => s.startsWith("#ADFDFL") && listItems(s.slice(4)).includes("DFL1")),
   // A #CRP range ("#CRPRANGi-000020d020"); the ES-C320W lists "#CR2RANG"
-  // instead, which Epson's driver doesn't know either.
+  // instead, a different key, which the service doesn't use.
   crp: (_info, capa) => capa.segments.some((s) => s.startsWith("#CRP")),
   // Single-pass ("1SCN"), no duplex type, or no duplex ADF: back pages
   // arrive the same way up as the front.
