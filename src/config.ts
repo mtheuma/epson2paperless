@@ -372,7 +372,7 @@ export function loadConfig(): Config {
       paperlessToken = readFileSync(process.env.PAPERLESS_TOKEN_FILE, "utf8").trim();
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
-      throw new Error(`PAPERLESS_TOKEN_FILE is set but cannot be read: ${msg}`);
+      throw new Error(`PAPERLESS_TOKEN_FILE is set but cannot be read: ${msg}`, { cause: err });
     }
   } else if (process.env.PAPERLESS_TOKEN) {
     paperlessToken = process.env.PAPERLESS_TOKEN;
