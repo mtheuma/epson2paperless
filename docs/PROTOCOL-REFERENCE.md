@@ -277,7 +277,7 @@ Every ESC/I-2 reply frame is 64 bytes: the 12-byte `<NAME>x<length>` header, the
 
 A stop names the cause, e.g. `POST_MODE_STAT: the printer reported an error (ADF PJ) — clear it on the printer and scan again`. On `BUSY` or `WUP` the session drains any body unread, asks again every 100 ms, and reads the source and errors only from the first ready reply, logging one debug line per wait and per change of code. The wait's deadline is `ESCI2_TIMEOUT_MS`, counted from the first busy reply, since the per-reply timeout restarts on every answer. Past it the scan stops with `Timeout in state POST_MODE_STAT — still waiting after 60000ms: the printer reports it is busy (BUSY)`.
 
-Lowercase `#err` is the header token. Uppercase `#ERR` tokens are status errors (below), judged as such even when a printer puts them inline in the block; an `IMG` reply carrying one stops the session, whatever its unit. A stop on an `IMG` reply first closes the job ([A printer error mid-transfer](#a-printer-error-mid-transfer)). No replay fixture's block carries `#nrd` or `#err`.
+Lowercase `#err` is the header token. Uppercase `#ERR` tokens are status errors (below), judged as such even when a printer puts them inline in the block; an `IMG` reply carrying one stops the session, whatever its unit. On the ES-C320W, a stop on an `IMG` reply first closes the job ([A printer error mid-transfer](#a-printer-error-mid-transfer)). No replay fixture's block carries `#nrd` or `#err`.
 
 #### Source
 
@@ -311,7 +311,7 @@ A page's side comes from the `#typIMGA` (front) or `#typIMGB` (back) token in it
 
 ### A printer error mid-transfer
 
-When an `IMG` reply stops the session, the job is closed before the scan fails: any body the reply declares is pure-read, then STAT is asked every second while it reports an error on the scanned unit (paper empty aside), a `#err`, or `#nrd` BUSY / WUP, for up to 5 minutes. Then FIN, and UNLOCK 1 s after its reply. Without this the ES-C320W stays busy after a jam (`ADF PPRT`) or failed feed (`ADF PJ`), ignores its Start button, and sends a `PushScan` with no job every 60 s until power-cycled (issue #212). It sends `ScanEnd` once the job is closed.
+When an `IMG` reply stops an ES-C320W session (by INFO product name), the job is closed before the scan fails: any body the reply declares is pure-read, then STAT is asked every second while it reports an error on the scanned unit (paper empty aside), a `#err`, or `#nrd` BUSY / WUP, for up to 5 minutes. Then FIN, and UNLOCK 1 s after its reply. Without this the ES-C320W stays busy after a jam (`ADF PPRT`) or failed feed (`ADF PJ`), ignores its Start button, and sends a `PushScan` with no job every 60 s until power-cycled (issue #212). It sends `ScanEnd` once the job is closed. Any other printer fails straight away, as before; widening this needs a jam test on that model. If the wait itself fails (the connection drops, the scanner stops replying, the scan is cancelled), the error still names the printer's error first.
 
 ### POSTSCAN drain
 

@@ -6,6 +6,7 @@ import {
   ESCI2_REPLY_SIZE,
   ESCI2_TIMEOUT_MS,
   escapeBody,
+  keepMidTransferError,
   nameInitPollEarlyStop,
   redactSerial,
 } from "./graph.js";
@@ -569,11 +570,11 @@ describe("esci2Graph T24 — MODE_SWITCH / POST_MODE_STAT / PARA / TRDT / IMG_ME
     }
   });
 
-  it("IMG_META closes the job on #ERR token, draining the declared body first", () => {
+  it("IMG_META closes the ES-C320W's job on #ERR token, draining the declared body first", () => {
     const state = esci2Graph.states.IMG_META;
     expect(state.kind).toBe("decision");
     if (state.kind === "decision") {
-      const ctx = makeCtx();
+      const ctx = makeCtx({ infoBody: ES_C320W_INFO });
       // 12-byte header + #ERR token
       const payload = Buffer.from("IMG x0000020#ERRADF ", "ascii");
       const result = state.decide(ctx, { type: 0xa000, payload });
@@ -582,11 +583,36 @@ describe("esci2Graph T24 — MODE_SWITCH / POST_MODE_STAT / PARA / TRDT / IMG_ME
     }
   });
 
+  it("IMG_META fails straight away on a mid-transfer error from any other scanner", () => {
+    const state = esci2Graph.states.IMG_META;
+    if (state.kind !== "decision") throw new Error("IMG_META not a decision");
+    const ctx = makeCtx();
+    const payload = Buffer.from("IMG x0000020#ERRADF ", "ascii");
+    const result = state.decide(ctx, { type: 0xa000, payload });
+    expect("error" in result && result.error.message).toMatch(/#ERRADF/);
+    expect(ctx.abortError).toBeUndefined();
+  });
+
+  it("keeps the mid-transfer error when the wait for it to clear fails", () => {
+    const jam = new Error("IMG_META: the printer reported an error (ADF PJ)");
+    const drop = new Error("Transport closed unexpectedly in state ABORT_STAT");
+    const failed = keepMidTransferError(drop, makeCtx({ abortError: jam }));
+    expect(failed.message).toBe(
+      "IMG_META: the printer reported an error (ADF PJ) — the scan then failed while " +
+        "waiting for it to be cleared: Transport closed unexpectedly in state ABORT_STAT",
+    );
+    expect(failed.cause).toBe(drop);
+    // The job closed and the session failed with the error itself, or no error was waited out.
+    expect(keepMidTransferError(jam, makeCtx({ abortError: jam }))).toBe(jam);
+    expect(keepMidTransferError(drop, makeCtx())).toBe(drop);
+    expect(keepMidTransferError(drop, undefined)).toBe(drop);
+  });
+
   it("IMG_META reads its header block as the status before PARA does, naming the stop", () => {
     const state = esci2Graph.states.IMG_META;
     if (state.kind !== "decision") throw new Error("IMG_META not a decision");
     const outcome = (tokens: string) => {
-      const ctx = makeCtx();
+      const ctx = makeCtx({ infoBody: ES_C320W_INFO });
       const payload = Buffer.from(`IMG x0000020${tokens}`.padEnd(64, "#---").slice(0, 64));
       const result = state.decide(ctx, { type: 0xa000, payload });
       return ctx.abortError?.message ?? ("next" in result ? result.next : result.error.message);
@@ -703,6 +729,9 @@ describe("esci2Graph T24 — MODE_SWITCH / POST_MODE_STAT / PARA / TRDT / IMG_ME
     }
   });
 });
+
+/** The ES-C320W's INFO product name (issue #212), as `#PRDh008ES-C320W`. */
+const ES_C320W_INFO = Buffer.from("#PRDh008ES-C320W", "ascii");
 
 function makeCtx(
   overrides: Partial<import("./graph.js").Esci2Ctx> = {},

@@ -965,8 +965,18 @@ function settlePreParaStatus(
 const PAPER_HELD_UNTIL_SCAN_STARTS = new Set(["ES-C320W"]);
 
 function holdsPaperUntilScanStarts(infoBody: Buffer): boolean {
+  return productNameIn(PAPER_HELD_UNTIL_SCAN_STARTS, infoBody);
+}
+
+/**
+ * Scanners (INFO product name) that stay busy after a mid-transfer error
+ * until the job is closed (issue #212). Others fail straight away.
+ */
+const JOB_CLOSED_AFTER_ERROR = new Set(["ES-C320W"]);
+
+function productNameIn(names: ReadonlySet<string>, infoBody: Buffer): boolean {
   const name = parseInfoTokens(infoBody).prdName;
-  return name !== null && PAPER_HELD_UNTIL_SCAN_STARTS.has(name);
+  return name !== null && names.has(name);
 }
 
 /** What to do about a printer error, by its unit and code ("ADF PJ"). */
@@ -1271,13 +1281,15 @@ g.state(
  * After a mid-transfer error, closes the job before failing: STAT until the
  * error is cleared and the scanner is ready, then FIN, then UNLOCK. A FIN
  * sent while the sheet is still jammed, or no FIN at all, leaves the
- * ES-C320W stuck until power-cycled (issue #212).
+ * ES-C320W stuck until power-cycled (issue #212). Only the scanners in
+ * `JOB_CLOSED_AFTER_ERROR` wait; any other fails straight away.
  */
 function closeJobAfter(
   ctx: Esci2Ctx,
   error: Error,
   declaredLength: number,
 ): TransitionResult<Esci2Ctx> {
+  if (!productNameIn(JOB_CLOSED_AFTER_ERROR, ctx.infoBody)) return { error };
   ctx.abortError = error;
   ctx.abortStatusPolls = 0;
   log.info(`${error.message} — waiting for it to be cleared before ending the scan`);
@@ -1285,6 +1297,20 @@ function closeJobAfter(
     return { next: "ABORT_DRAIN", send: buildPurereadPacket(declaredLength) };
   }
   return { next: "ABORT_STAT", send: ABORT_STAT_SEND };
+}
+
+/**
+ * A session that fails while it waits out a mid-transfer error (the
+ * connection drops, the scanner stops replying, the scan is cancelled)
+ * would report only that; this keeps the printer's error first.
+ */
+export function keepMidTransferError(reason: Error, ctx: Esci2Ctx | undefined): Error {
+  const original = ctx?.abortError;
+  if (original === undefined || reason.message.includes(original.message)) return reason;
+  return new Error(
+    `${original.message} — the scan then failed while waiting for it to be cleared: ${reason.message}`,
+    { cause: reason },
+  );
 }
 
 const ABORT_STAT_SEND = buildPassthruPacket(buildEsci2Command("STAT"), ESCI2_REPLY_SIZE);
