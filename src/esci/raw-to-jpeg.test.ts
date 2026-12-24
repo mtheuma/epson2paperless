@@ -1,20 +1,19 @@
 import { describe, it, expect } from "vitest";
 import sharp from "sharp";
-import { encodeRawGbrToJpeg } from "./raw-to-jpeg.js";
+import { encodeRawRgbToJpeg } from "./raw-to-jpeg.js";
 
 describe("raw-to-jpeg", () => {
-  it("encodes a 4×4 GBR raster representing solid red to a valid JPEG", async () => {
+  it("encodes a 4×4 RGB raster representing solid red to a valid JPEG", async () => {
     const width = 4;
     const height = 4;
     const raw = Buffer.alloc(width * height * 3);
-    // GBR-interleaved: each pixel is [G, B, R]. Solid red = (R=0xff, G=0, B=0).
     for (let i = 0; i < raw.length; i += 3) {
-      raw[i] = 0x00;
+      raw[i] = 0xff;
       raw[i + 1] = 0x00;
-      raw[i + 2] = 0xff;
+      raw[i + 2] = 0x00;
     }
 
-    const jpeg = await encodeRawGbrToJpeg(raw, width, height, 90);
+    const jpeg = await encodeRawRgbToJpeg(raw, width, height, 90);
 
     expect(jpeg[0]).toBe(0xff);
     expect(jpeg[1]).toBe(0xd8);
@@ -25,7 +24,7 @@ describe("raw-to-jpeg", () => {
   });
 
   // 16-px patches keep JPEG MCU and chroma subsampling out of the sampled centre.
-  it("permutes GBR pixel order to RGB so each colour decodes correctly", async () => {
+  it("keeps RGB channel order so each colour decodes correctly", async () => {
     const patchPx = 16;
     const colours = [
       [0xff, 0x00, 0x00], // red
@@ -42,14 +41,14 @@ describe("raw-to-jpeg", () => {
         for (let dx = 0; dx < patchPx; dx++) {
           const x = p * patchPx + dx;
           const off = (y * width + x) * 3;
-          raw[off] = g;
-          raw[off + 1] = b;
-          raw[off + 2] = r;
+          raw[off] = r;
+          raw[off + 1] = g;
+          raw[off + 2] = b;
         }
       }
     }
 
-    const jpeg = await encodeRawGbrToJpeg(raw, width, height, 95);
+    const jpeg = await encodeRawRgbToJpeg(raw, width, height, 95);
     const { data, info } = await sharp(jpeg).raw().toBuffer({ resolveWithObject: true });
     expect(info.width).toBe(width);
     expect(info.height).toBe(height);
@@ -69,7 +68,7 @@ describe("raw-to-jpeg", () => {
 
   it("throws if buffer length doesn't match width × height × 3", async () => {
     const raw = Buffer.alloc(10);
-    await expect(encodeRawGbrToJpeg(raw, 4, 4, 90)).rejects.toThrow(/buffer length/i);
+    await expect(encodeRawRgbToJpeg(raw, 4, 4, 90)).rejects.toThrow(/buffer length/i);
   });
 
   // Raw wire pixels carry no physical size, so the encoder must stamp the
@@ -78,7 +77,7 @@ describe("raw-to-jpeg", () => {
   // page box) sizes the page from that reading (issue #221).
   it("stamps the wire resolution as the JFIF density, without an EXIF block", async () => {
     const raw = Buffer.alloc(4 * 4 * 3, 0x80);
-    const jpeg = await encodeRawGbrToJpeg(raw, 4, 4, 90, 300);
+    const jpeg = await encodeRawRgbToJpeg(raw, 4, 4, 90, 300);
     const meta = await sharp(jpeg).metadata();
     expect(meta.density).toBe(300);
     // JFIF APP0 directly after SOI: marker, length 16, "JFIF\0", v1.01, units=1 (DPI), 300 × 300.

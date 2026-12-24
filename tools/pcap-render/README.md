@@ -1,14 +1,14 @@
 # pcap-render
 
 Dev-only CLI that takes a real Wireshark `.pcap` of a WF-3620/XP-620 scan
-session and runs the captured raw GBR pixel data through the project's image
-pipeline (`encodeRawGbrToJpeg` → `output-tail.finalizeSession`), producing
+session and runs the captured raw RGB pixel data through the project's image
+pipeline (`encodeRawRgbToJpeg` → `output-tail.finalizeSession`), producing
 viewable JPEGs / PDFs on disk.
 
 Used to eyeball real captures end-to-end before merging legacy ESC/I
 support — the replay tests in `src/esci/scanner.test.ts` use synthesised
-fill-byte data, which exercises wire-protocol correctness but doesn't
-verify that real pixel content round-trips correctly.
+pixels (a flat fill, or a drawn compatibility page), so they can't show how a
+real scan looks.
 
 Not reachable from the runtime service. Not invoked by tests.
 

@@ -590,7 +590,7 @@ describe("esciGraph reset / gamma / window / start cycles", () => {
     // is entered.
     const state = esciGraph.states.START;
     if (state.kind === "decision") {
-      const deferred = Buffer.concat([Buffer.from([0x01]), Buffer.alloc(50, 0xa0)]);
+      const deferred = Buffer.concat([Buffer.alloc(50, 0xa0), Buffer.from([0x00])]);
       const ctx = makeCtx({
         source: "adf-duplex",
         format: "jpg",
@@ -621,7 +621,7 @@ describe("esciGraph reset / gamma / window / start cycles", () => {
     if (state.kind === "decision") {
       const pdfBufferSize = 2478 * 3501 * 3;
       const overflowing = Buffer.allocUnsafe(pdfBufferSize + 1);
-      overflowing[0] = 0x01; // leading status byte that appendImageChunk strips
+      overflowing[pdfBufferSize] = 0x00; // trailing status byte that appendImageChunk drops
       const ctx = makeCtx({
         source: "adf-duplex",
         format: "pdf",
@@ -693,8 +693,8 @@ describe("esciGraph IMG_RECEIVING / PAGE_ENCODING_DRAIN / cleanup", () => {
         imageBuffer: Buffer.alloc(100),
         imageBufferOffset: 0,
       });
-      // IS-0xa200 chunk: leading status byte then pixel bytes
-      const chunk = Buffer.concat([Buffer.from([0x01]), Buffer.alloc(20, 0xb0)]);
+      // IS-0xa200 chunk: pixel bytes then a trailing status byte
+      const chunk = Buffer.concat([Buffer.alloc(20, 0xb0), Buffer.from([0x00])]);
       const result = state.decide(ctx, { type: 0xa200, payload: chunk });
       expect("next" in result && result.next).toBe("IMG_RECEIVING");
       expect(ctx.imageBufferOffset).toBe(20);
@@ -711,7 +711,7 @@ describe("esciGraph IMG_RECEIVING / PAGE_ENCODING_DRAIN / cleanup", () => {
         imageBuffer: Buffer.alloc(6),
         imageBufferOffset: 0,
       });
-      const chunk = Buffer.concat([Buffer.from([0x01]), Buffer.alloc(6, 0xb0)]);
+      const chunk = Buffer.concat([Buffer.alloc(6, 0xb0), Buffer.from([0x00])]);
       const result = state.decide(ctx, { type: 0xa200, payload: chunk });
       if ("error" in result) throw new Error("unexpected error result");
       expect(result.next).toBe("POST_STATUS");
@@ -729,7 +729,7 @@ describe("esciGraph IMG_RECEIVING / PAGE_ENCODING_DRAIN / cleanup", () => {
         imageBuffer: Buffer.alloc(6),
         imageBufferOffset: 0,
       });
-      const chunk = Buffer.concat([Buffer.from([0x01]), Buffer.alloc(6, 0xb0)]);
+      const chunk = Buffer.concat([Buffer.alloc(6, 0xb0), Buffer.from([0x00])]);
       const result = state.decide(ctx, { type: 0xa200, payload: chunk });
       if ("error" in result) throw new Error("unexpected error result");
       expect(result.next).toBe("PAGE_ENCODING_DRAIN");
@@ -747,7 +747,7 @@ describe("esciGraph IMG_RECEIVING / PAGE_ENCODING_DRAIN / cleanup", () => {
         imageBuffer: Buffer.alloc(6),
         imageBufferOffset: 0,
       });
-      const chunk = Buffer.concat([Buffer.from([0x01]), Buffer.alloc(6, 0xb0)]);
+      const chunk = Buffer.concat([Buffer.alloc(6, 0xb0), Buffer.from([0x00])]);
       const result = state.decide(ctx, { type: 0xa200, payload: chunk });
       if ("error" in result) throw new Error("unexpected error result");
       expect(result.flushPage?.side).toBe("back");
@@ -773,7 +773,7 @@ describe("esciGraph IMG_RECEIVING / PAGE_ENCODING_DRAIN / cleanup", () => {
     const state = esciGraph.states.PAGE_ENCODING_DRAIN;
     if (state.kind === "decision") {
       const ctx = makeCtx();
-      const chunk = Buffer.concat([Buffer.from([0x01]), Buffer.alloc(12, 0xb0)]);
+      const chunk = Buffer.concat([Buffer.alloc(12, 0xb0), Buffer.from([0x00])]);
       const result = state.decide(ctx, { type: 0xa200, payload: chunk });
       expect("next" in result && result.next).toBe("PAGE_ENCODING_DRAIN");
       expect(ctx.deferredImageChunks).toHaveLength(1);
@@ -787,8 +787,8 @@ describe("esciGraph IMG_RECEIVING / PAGE_ENCODING_DRAIN / cleanup", () => {
     const state = esciGraph.states.PAGE_ENCODING_DRAIN;
     if (state.kind === "decision") {
       const ctx = makeCtx();
-      const first = Buffer.concat([Buffer.from([0x01]), Buffer.alloc(4, 0xa0)]);
-      const second = Buffer.concat([Buffer.from([0x01]), Buffer.alloc(4, 0xb0)]);
+      const first = Buffer.concat([Buffer.alloc(4, 0xa0), Buffer.from([0x00])]);
+      const second = Buffer.concat([Buffer.alloc(4, 0xb0), Buffer.from([0x00])]);
       state.decide(ctx, { type: 0xa200, payload: first });
       state.decide(ctx, { type: 0xa200, payload: second });
       expect(ctx.deferredImageChunks).toEqual([first, second]);
@@ -820,18 +820,18 @@ describe("esciGraph IMG_RECEIVING / PAGE_ENCODING_DRAIN / cleanup", () => {
     // fresh imageBuffer.
     const state = esciGraph.states.IMG_RECEIVING;
     if (state.kind === "decision") {
-      const deferred = Buffer.concat([Buffer.from([0x01]), Buffer.alloc(5, 0xa0)]);
+      const deferred = Buffer.concat([Buffer.alloc(5, 0xa0), Buffer.from([0x00])]);
       const ctx = makeCtx({
         imageBuffer: Buffer.alloc(100),
         imageBufferOffset: 0,
         deferredImageChunks: [deferred],
       });
-      const incoming = Buffer.concat([Buffer.from([0x01]), Buffer.alloc(7, 0xb0)]);
+      const incoming = Buffer.concat([Buffer.alloc(7, 0xb0), Buffer.from([0x00])]);
       const result = state.decide(ctx, { type: 0xa200, payload: incoming });
       expect("next" in result && result.next).toBe("IMG_RECEIVING");
       // Deferred 5 bytes + incoming 7 bytes = 12 pixel bytes total.
       expect(ctx.imageBufferOffset).toBe(12);
-      // First five bytes are the deferred chunk's pixel tail.
+      // First five bytes are the deferred chunk's pixels.
       expect(ctx.imageBuffer.subarray(0, 5).every((b) => b === 0xa0)).toBe(true);
       // Next seven are the incoming chunk's pixel tail.
       expect(ctx.imageBuffer.subarray(5, 12).every((b) => b === 0xb0)).toBe(true);
@@ -848,8 +848,8 @@ describe("esciGraph IMG_RECEIVING / PAGE_ENCODING_DRAIN / cleanup", () => {
     const state = esciGraph.states.IMG_RECEIVING;
     if (state.kind === "decision") {
       const stubGeom2 = { dpi: 300, widthPx: 1, heightPx: 4, topYOffsetPx: 0 };
-      const fillsBuffer = Buffer.concat([Buffer.from([0x01]), Buffer.alloc(12, 0xa0)]);
-      const extraDeferred = Buffer.concat([Buffer.from([0x01]), Buffer.alloc(4, 0xc0)]);
+      const fillsBuffer = Buffer.concat([Buffer.alloc(12, 0xa0), Buffer.from([0x00])]);
+      const extraDeferred = Buffer.concat([Buffer.alloc(4, 0xc0), Buffer.from([0x00])]);
       const ctx = makeCtx({
         source: "adf-duplex",
         geom: stubGeom2,
@@ -857,7 +857,7 @@ describe("esciGraph IMG_RECEIVING / PAGE_ENCODING_DRAIN / cleanup", () => {
         imageBufferOffset: 0,
         deferredImageChunks: [fillsBuffer, extraDeferred],
       });
-      const incoming = Buffer.concat([Buffer.from([0x01]), Buffer.alloc(4, 0xb0)]);
+      const incoming = Buffer.concat([Buffer.alloc(4, 0xb0), Buffer.from([0x00])]);
       const result = state.decide(ctx, { type: 0xa200, payload: incoming });
       if ("error" in result) throw new Error("unexpected error result");
       // Page completes mid-drain → flushPage transition emitted.

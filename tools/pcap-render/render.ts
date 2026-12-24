@@ -4,7 +4,7 @@ import os from "node:os";
 import { fileURLToPath } from "node:url";
 import { capturePackets, reassembleSession, type RawPacket } from "../pcap-extract/extract.js";
 import { createIsFrameReader } from "../../src/is-frame-stream.js";
-import { encodeRawGbrToJpeg } from "../../src/esci/raw-to-jpeg.js";
+import { encodeRawRgbToJpeg } from "../../src/esci/raw-to-jpeg.js";
 import { setJpegOrientation } from "../../src/exif.js";
 import { geometry, type Source, type Format } from "../../src/esci/commands.js";
 import { resolveSessionTimestamp } from "../../src/output.js";
@@ -21,7 +21,7 @@ const VALID_FORMATS = ["jpg", "pdf"] as const satisfies readonly Format[];
  * the render. Frames are walked with the shared framing-strict reader
  * (declared lengths, never magic-scanning), so chunk headers split across
  * segment boundaries parse fine and a truncated stream is a hard error.
- * Each 0xa200 payload prefixes its pixels with one status byte, dropped here.
+ * Each 0xa200 payload ends with one status byte after its pixels, dropped here.
  */
 export function collectImagePixels(packets: RawPacket[]): Buffer {
   const events = reassembleSession(packets.filter((p) => p.dir === "p>h"));
@@ -29,7 +29,7 @@ export function collectImagePixels(packets: RawPacket[]): Buffer {
   const buffers: Buffer[] = [];
   for (const e of events) {
     reader.feed(e.payload, (f) => {
-      if (f.type === 0xa200) buffers.push(f.payload.subarray(1));
+      if (f.type === 0xa200) buffers.push(f.payload.subarray(0, -1));
     });
   }
   reader.finish();
@@ -63,12 +63,12 @@ export async function render(opts: RenderOptions): Promise<{ pageCount: number }
     scanPort: opts.scanPort,
     tcpStream: opts.tcpStream,
   });
-  const allGbr = collectImagePixels(packets);
-  const pageCount = Math.floor(allGbr.length / pageSize);
+  const allRgb = collectImagePixels(packets);
+  const pageCount = Math.floor(allRgb.length / pageSize);
   if (pageCount === 0) {
     throw new Error(
       `pcap-render: no full pages extracted from ${opts.pcapPath} ` +
-        `(got ${allGbr.length} bytes, page size ${pageSize}). ` +
+        `(got ${allRgb.length} bytes, page size ${pageSize}). ` +
         `Verify --source and --format match the capture.`,
     );
   }
@@ -80,17 +80,17 @@ export async function render(opts: RenderOptions): Promise<{ pageCount: number }
 
   // Encode pages in parallel — sharp dispatches to a libuv worker pool, so
   // awaiting sequentially leaves cores idle. For a 4-page duplex JPEG run
-  // that's ~9s instead of ~36s. Memory tradeoff is bounded: the raw GBR
-  // pages already coexist in `allGbr` regardless of encode concurrency.
+  // that's ~9s instead of ~36s. Memory tradeoff is bounded: the raw RGB
+  // pages already coexist in `allRgb` regardless of encode concurrency.
   const encoded = await Promise.all(
     Array.from({ length: pageCount }, async (_, i) => {
-      const pageBytes = allGbr.subarray(i * pageSize, (i + 1) * pageSize);
+      const pageBytes = allRgb.subarray(i * pageSize, (i + 1) * pageSize);
       const pageNum = i + 1;
       const isBackPage = opts.source === "adf-duplex" && pageNum % 2 === 0;
       // Explicit --width/--height geometry carries no DPI, so those pages ship
       // density-less; the dialect geometry stamps the wire resolution like production.
       const dpi = "dpi" in geom ? geom.dpi : undefined;
-      const jpg = await encodeRawGbrToJpeg(pageBytes, geom.widthPx, geom.heightPx, 90, dpi);
+      const jpg = await encodeRawRgbToJpeg(pageBytes, geom.widthPx, geom.heightPx, 90, dpi);
       return { pageNum, isBackPage, jpg: isBackPage ? setJpegOrientation(jpg, 3) : jpg };
     }),
   );
