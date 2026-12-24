@@ -2,10 +2,8 @@ import sharp from "sharp";
 import { setJfifDensity } from "../exif.js";
 
 /**
- * Encode a raw 24-bit GBR-interleaved pixel buffer (the wire layout the WF-3620
- * sends — bytes per pixel are [G, B, R], confirmed against the Maltris compatibility-page
- * capture) to a JPEG. The buffer is permuted in place to RGB before encoding;
- * the caller must not reuse it afterwards.
+ * Encode a raw 24-bit RGB-interleaved pixel buffer (the wire layout legacy
+ * ESC/I printers send) to a JPEG.
  *
  * `dpi` is stamped into the JFIF header as the pixel density. Raw wire pixels
  * carry no physical size, and a density-less JPEG reads as 72 DPI everywhere
@@ -16,7 +14,7 @@ import { setJfifDensity } from "../exif.js";
  * EXIF block that the duplex back-page orientation stamp then duplicates.
  * Omitted (the render tool's explicit-geometry path) means no density.
  */
-export async function encodeRawGbrToJpeg(
+export async function encodeRawRgbToJpeg(
   raw: Buffer,
   width: number,
   height: number,
@@ -28,14 +26,6 @@ export async function encodeRawGbrToJpeg(
     throw new Error(
       `raw-to-jpeg: buffer length ${raw.length} does not match width(${width}) × height(${height}) × 3 = ${expected}`,
     );
-  }
-  for (let i = 0; i < raw.length; i += 3) {
-    const g = raw[i];
-    const b = raw[i + 1];
-    const r = raw[i + 2];
-    raw[i] = r;
-    raw[i + 1] = g;
-    raw[i + 2] = b;
   }
   const jpeg = await sharp(raw, { raw: { width, height, channels: 3 } })
     .jpeg({ quality })

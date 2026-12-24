@@ -48,7 +48,7 @@ import {
 // and ESC/I-2.
 import { buildFsY } from "../commands-fs.js";
 import { expectIsType, expectLength } from "../graph-helpers.js";
-import { encodeRawGbrToJpeg } from "./raw-to-jpeg.js";
+import { encodeRawRgbToJpeg } from "./raw-to-jpeg.js";
 import { createLogger } from "../logger.js";
 import { passthru } from "./dialects/send.js";
 import { checkLegacyIdentity } from "./dialects/registry.js";
@@ -209,10 +209,10 @@ function escEThenAck(
   awaitReply(g, `${prefix}_ACK2`, ESCI_REPLY, isAck, next, nextSend);
 }
 
-/** Strip the leading status byte from an IS-0xa200 chunk and copy pixel tail. */
+/** Copy an IS-0xa200 chunk's pixels, dropping the status byte that ends it. */
 export function appendImageChunk(payload: Buffer, dest: Buffer, offset: number): number {
   if (payload.length === 0) return offset;
-  payload.subarray(1).copy(dest, offset);
+  payload.copy(dest, offset, 0, payload.length - 1);
   return offset + payload.length - 1;
 }
 
@@ -836,13 +836,13 @@ function makeFlushTransition(ctx: EsciCtx, preSend?: SendSpec<EsciCtx>): Transit
   const rawRgb = ctx.imageBuffer;
   const quality = ctx.jpegQuality;
   // The DPI this wire actually delivers, stamped into the page at encode so
-  // every downstream consumer sizes it correctly (see encodeRawGbrToJpeg).
+  // every downstream consumer sizes it correctly (see encodeRawRgbToJpeg).
   const dpi = ctx.entry.deliveredDpi({ source: ctx.source, format: ctx.format });
   ctx.imageBuffer = Buffer.alloc(0);
   ctx.imageBufferOffset = 0;
   const flush: PageFlush = {
     side: isBack ? "back" : "front",
-    encode: () => encodeRawGbrToJpeg(rawRgb, widthPx, heightPx, quality, dpi),
+    encode: () => encodeRawRgbToJpeg(rawRgb, widthPx, heightPx, quality, dpi),
   };
   if (ctx.source === "flatbed") {
     const trailing = ctx.entry.teardown.send();

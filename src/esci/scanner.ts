@@ -171,7 +171,7 @@ export async function runEsciScan(
       return undefined;
     },
     // No density resolver is needed here: the wire resolution is stamped into
-    // each page at encode (makeFlushTransition → encodeRawGbrToJpeg), so the
+    // each page at encode (makeFlushTransition → encodeRawRgbToJpeg), so the
     // exact-match and capped-above cases already carry it, and a downsample
     // re-stamps its own target.
   });

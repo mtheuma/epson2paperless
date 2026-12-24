@@ -21,6 +21,8 @@ import { XP620_ENTRY } from "./dialects/xp620.js";
 import type { LegacyDialectEntry } from "./dialects/entry.js";
 import { fsFAdfInstalled } from "./commands.js";
 import { captureLogs } from "./test-support/log-capture.js";
+import { decodeToRaster } from "../test-oracle/decode.js";
+import { buildTestPageRaster } from "../test-oracle/test-support/raster-draw.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const FIXTURES = path.join(__dirname, "..", "..", "tools", "pcap-extract", "captures");
@@ -425,6 +427,87 @@ describe("scanner-esci", () => {
   );
 
   // -------------------------------------------------------------------------
+  // Pixel round-trip (issue #27). The matrix above streams a flat grey fill,
+  // which looks the same however the pixels are scrambled. These stream a drawn
+  // compatibility page instead and check every output pixel against a direct
+  // encode of that page, so wrong channel order, stride, block boundaries or
+  // page order all fail.
+  // -------------------------------------------------------------------------
+
+  it.each([
+    {
+      path: "wf-3620/adf-2-page-jpeg.jsonl",
+      entry: WF3620_ENTRY,
+      duplex: true,
+      size: { width: 4956, height: 7002 },
+      pageCount: 2,
+    },
+    {
+      path: "xp-620/flatbed.jsonl",
+      entry: XP620_ENTRY,
+      duplex: false,
+      size: { width: 2481, height: 3507 },
+      pageCount: 1,
+    },
+    {
+      path: "et-2550/flatbed.jsonl",
+      entry: ET2550_ENTRY,
+      duplex: false,
+      size: { width: 2550, height: 3509 },
+      pageCount: 1,
+    },
+  ])(
+    "$path: every pixel of a drawn page survives the block stream",
+    async ({ path: fixturePath, entry, duplex, size, pageCount }) => {
+      // Each page gets its own marker colour, so swapped pages can't pass.
+      const markers = [
+        { r: 255, g: 0, b: 0 },
+        { r: 0, g: 0, b: 255 },
+      ];
+      const pages = markers
+        .slice(0, pageCount)
+        .map((marker) => buildTestPageRaster({ sizePx: size, marker }).raster.data);
+      const fake = new FakeTcpSocket();
+      const sessionPromise = runEsciScan(
+        {
+          printerIp: "1.2.3.4",
+          port: 1865,
+          outputDir,
+          tempDir,
+          entry,
+          duplex,
+          forcedSource: null,
+          format: "jpg",
+          jpegQuality: 90,
+          postProcess: "none",
+        },
+        fake.asFactory(),
+      );
+      await driveFixture(
+        loadFixture(path.join(FIXTURES, fixturePath)),
+        fake,
+        sessionPromise,
+        pages,
+      );
+
+      const files = readdirSync(outputDir).sort();
+      expect(files).toHaveLength(pageCount);
+      for (let i = 0; i < pageCount; i++) {
+        const actual = await decodeToRaster(readFileSync(path.join(outputDir, files[i])));
+        const expected = await decodeToRaster(
+          await sharp(pages[i], { raw: { ...size, channels: 3 } })
+            .jpeg({ quality: 90 })
+            .toBuffer(),
+        );
+        expect({ width: actual.width, height: actual.height }).toEqual(size);
+        // Buffer.equals, not toEqual: a failing 100 MB diff would never print.
+        expect(actual.data.equals(expected.data), `page ${i + 1} pixels`).toBe(true);
+      }
+    },
+    60_000,
+  );
+
+  // -------------------------------------------------------------------------
   // Small targeted test: 0x0c 0x00 page-eject byte search
   // -------------------------------------------------------------------------
 
@@ -821,25 +904,25 @@ describe("SCAN_RESOLUTION host-side downsample fallback (legacy path)", () => {
 // ---------------------------------------------------------------------------
 
 describe("appendImageChunk", () => {
-  it("strips the leading status byte and copies the pixel tail", () => {
+  it("drops the trailing status byte and copies the pixels", () => {
     const dest = Buffer.alloc(8, 0x00);
-    const offset = appendImageChunk(Buffer.from([0x01, 0xaa, 0xbb, 0xcc]), dest, 2);
+    const offset = appendImageChunk(Buffer.from([0xaa, 0xbb, 0xcc, 0x00]), dest, 2);
     expect(offset).toBe(5);
     expect(Array.from(dest)).toEqual([0x00, 0x00, 0xaa, 0xbb, 0xcc, 0x00, 0x00, 0x00]);
   });
 
-  it("concatenates pixel tails from multiple chunks contiguously", () => {
+  it("concatenates pixels from multiple chunks contiguously", () => {
     const dest = Buffer.alloc(6, 0x00);
     let offset = 0;
-    offset = appendImageChunk(Buffer.from([0x01, 0x11, 0x22]), dest, offset);
-    offset = appendImageChunk(Buffer.from([0x01, 0x33, 0x44, 0x55, 0x66]), dest, offset);
+    offset = appendImageChunk(Buffer.from([0x11, 0x22, 0x00]), dest, offset);
+    offset = appendImageChunk(Buffer.from([0x33, 0x44, 0x55, 0x66, 0x00]), dest, offset);
     expect(offset).toBe(6);
     expect(Array.from(dest)).toEqual([0x11, 0x22, 0x33, 0x44, 0x55, 0x66]);
   });
 
   it("treats a 1-byte status-only chunk as zero pixels", () => {
     const dest = Buffer.alloc(4, 0xee);
-    const offset = appendImageChunk(Buffer.from([0x01]), dest, 1);
+    const offset = appendImageChunk(Buffer.from([0x00]), dest, 1);
     expect(offset).toBe(1);
     expect(Array.from(dest)).toEqual([0xee, 0xee, 0xee, 0xee]);
   });

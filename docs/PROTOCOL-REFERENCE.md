@@ -514,7 +514,7 @@ The WF-3620's wire, compared with ESC/I-2:
 - Init is `ESC @` (`1b 40`) rather than `FS Y`, sent inside a `0x2000` passthru after the lock. Like the ESC/I-2 plain-TCP models, the printer sends an unsolicited `0x8000` welcome first.
 - Source select is `ESC e <byte>` (0 = flatbed, 1 = ADF simplex, 2 = ADF duplex) before scan setup, and the same byte goes at offset 26 of the `FS W` block. There is no PARA.
 - Scan parameters are a 64-byte little-endian binary block after `FS W`.
-- Pixels arrive as raw 24-bit GBR (each pixel `[G, B, R]`; the host permutes them to RGB before sharp encodes them) in unsolicited IS-`0xa200` chunks, at 600 DPI for JPG and 300 DPI for PDF. The firmware ties the resolution to the panel's Action, so JPG and PDF sessions differ on the wire; PDF is still composed on the host.
+- Pixels arrive as raw 24-bit RGB in unsolicited IS-`0xa200` chunks, each ending with one status byte that isn't pixel data (`0x00` in every capture), at 600 DPI for JPG and 300 DPI for PDF. The firmware ties the resolution to the panel's Action, so JPG and PDF sessions differ on the wire; PDF is still composed on the host.
 - The host ends each ADF page with a `0x0c 0x00` page-eject. Duplex runs two cycles per sheet, and back pages come out rotated 180° ([Duplex back pages](#duplex-back-pages)).
 
 The graph is `src/esci/graph.ts`, run by `runEsciScan` in `src/esci/scanner.ts`. A page's raw pixels are held in memory (about 104 MB at 600 DPI A4), encoded to JPEG with sharp (`src/esci/raw-to-jpeg.ts`) and handed to the shared [finalize step](#finalize).

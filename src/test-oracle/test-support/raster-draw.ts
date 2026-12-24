@@ -34,6 +34,7 @@ export function fillRect(r: Raster, rect: Rect, c: Rgb): void {
 
 export interface BuildPageOpts {
   scale?: number; // pixels per PDF point
+  sizePx?: { width: number; height: number }; // exact raster size; scale then follows the width (overrides `scale`)
   swatchColors?: Rgb[]; // override the 12 swatch fills (defaults to declared hex)
   marker?: Rgb; // colour of the asymmetric corner marker (default red "F")
   shiftPx?: { dx: number; dy: number }; // uniformly translate all drawn content (exercises translation invariance)
@@ -49,11 +50,11 @@ export function buildTestPageRaster(opts: BuildPageOpts = {}): {
   raster: Raster;
   expectedCrosshairsPx: { x: number; y: number }[];
 } {
-  const scale = opts.scale ?? 2;
+  const scale = opts.sizePx ? opts.sizePx.width / LAYOUT.pageWidth : (opts.scale ?? 2);
   const dx = opts.shiftPx?.dx ?? 0;
   const dy = opts.shiftPx?.dy ?? 0;
-  const width = Math.round(LAYOUT.pageWidth * scale);
-  const height = Math.round(LAYOUT.pageHeight * scale);
+  const width = opts.sizePx?.width ?? Math.round(LAYOUT.pageWidth * scale);
+  const height = opts.sizePx?.height ?? Math.round(LAYOUT.pageHeight * scale);
   const raster = blankRaster(width, height);
 
   // The page size is unchanged; shiftPx translates all content (swatches,
