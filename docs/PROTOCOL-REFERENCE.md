@@ -355,7 +355,7 @@ Six fields are never on an override. Every session, model override or generic di
 | `#QIT` / `#CCT` segments | Sent when `#QITLIST` lists `OFF` / `#CCTLIST` lists `COL`, the values the composer sends                                                |
 | ADF duplex               | `#ADFDPLX` in CAPA and an ADF scan area in INFO. An `adf-duplex` PARA for a printer without it is refused before it is sent             |
 | PARA profile             | `adf-crp` when CAPA lists `#ADFCRP` and INFO has no flatbed scan area, else standard                                                    |
-| `DFL1` / `#CRP`          | `adf-crp` only: `DFL1` when CAPA lists `#ADFDFL1`, `#CRPi0000000` when it lists a `#CRP` range (ES-C320W lists neither, issue #212)     |
+| `adf-crp` segments       | `SKEW`, `DFL1`, `#CRP`, `#DFA` and `#LAMOFF`, each only when the printer lists it ([PARA layout](#layout))                              |
 | Source detection         | Read from the status before PARA when INFO advertises both scan areas, else fixed to the one source                                     |
 | Back-page rotation       | Duplex back pages turned 180° when the ADF is duplex and INFO reports it two-pass (`#ADFDPLX2SCN`), else left as the printer sends them |
 
@@ -404,7 +404,17 @@ Within a dialect, the standard profile's source variants differ in up to three p
 
 The third is the `#ACQ` scan window, the dialect's window for that source, so whether it differs is per model. On the ET-4950 family the ADF window starts at x `0000069` where the flatbed's starts at `0000000`; the XP-7100's windows are identical, both at x 0. Everything else is identical across sources: the three RGB gamma tables (`#GMTRED` / `#GMTGRN` / `#GMTBLU`), the CMX matrix, the 1 MB buffer-size token, and the `#RSM` / `#RSS` resolution fields, which scale with the wire resolution on every dialect ([Scan resolution and JPEG quality](#scan-resolution-and-jpeg-quality)) along with the window. Duplex comes from Sides: the session threads `PushScanIDIn[0]` as `ctx.duplex`, which `makeParaSpec` folds into the `adf-duplex` source axis.
 
-The `adf-crp` profile (FF-680W, DS-575W) has no per-source token. Its sides axis is a `DPLX` token inside the `#ADFCRP…DFL1` prefix. The `#ADFCRP` flag bytes (skew, double-feed, duplex) are GUI-only scan options the service doesn't model, so the composer pins the FF-680W's values, except that `DFL1` and `#CRPi0000000` go out only when CAPA lists them (see [Capability-derived fields](#capability-derived-fields)).
+The `adf-crp` profile (FF-680W, DS-575W) has no per-source token. Its sides axis is a `DPLX` token inside the `#ADFCRP` prefix. The other `#ADFCRP` flags, `SKEW` (skew correction) and `DFL1` (double-feed detection), are scan options the service offers no setting for: it always asks for both, in the FF-680W's order. Those two flags and three of the profile's segments go out only when the printer's own replies list them, because a printer can answer `#parFAIL` to a PARA carrying one it doesn't list (the ES-C320W does for `DFL1` and `#CRP`, issue #212):
+
+| Part                   | Sent when                      |
+| ---------------------- | ------------------------------ |
+| `SKEW`                 | CAPA lists `#ADFSKEW`          |
+| `DFL1`                 | CAPA lists `#ADFDFL1`          |
+| `#CRPi0000000`         | CAPA lists a `#CRP` range      |
+| `#DFAi0000000iNNNNNNN` | INFO (not CAPA) carries `#DFM` |
+| `#LAMOFF `             | CAPA's `#LAMLIST` lists `OFF`  |
+
+The FF-680W and DS-575W list all five, so their bodies carry every part.
 
 **Action.** The printer streams JPEG whatever the panel's Action, and PDF is composed on the host, so the printer is never told "PDF". The body is action-invariant on most dialects (ET-4950 family, ET-2750, ET-4800), and the ADF replay tests reuse one Frida JPG capture for both `action='jpg'` and `action='pdf'`. The XP-7100 is the exception: its override carries per-action gamma and CMX classes, so its PARA differs between JPG and PDF even though its image stream doesn't. (The committed flatbed JPG and PDF captures are separate Frida sessions, so they differ slightly in polling cadence, but not in structure.)
 
