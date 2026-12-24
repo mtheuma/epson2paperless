@@ -317,6 +317,7 @@ export function makeParaSpec(
     cmxClass: entry.cmxClass,
     optionalSegments: entry.optionalSegments,
     profile: entry.paraProfile,
+    adfCrpSegments: entry.adfCrpSegments,
     resolution,
     colorMode,
     monoGammaClass: entry.monoGammaClass,

@@ -63,11 +63,11 @@ Two kinds of v3 request (`x-protocol-version : 3.00`) are answered only after a 
 
 Each exchange is welcome (`0x8000`) → lock (`0x2100`, 30 s timeout) → lock ack (`0xa100`, `06`) → job packet → job reply (`0xa300`, payload length checked) → unlock (`0x2101`) → unlock ack (`0xa101`). The job packet is IS type `0x2300` carrying the passthru's 8-byte `cmd_size` / `reply_size` header and then the command. Every read times out after 3 s. A failure after the lock still sends the unlock, so the printer isn't left locked against the scan session that opens on the same port moments later.
 
-The connection uses the transport the scan session will: TLS when port 1865 is TLS, plain TCP otherwise. A TLS printer sends its welcome only inside TLS, so a plain connection to it gets nothing. `PRINTER_PROTOCOL=esci2` selects TLS and the other explicit values plain TCP. Under `auto` the probe's TLS step runs first (`detectTls` in `src/protocol-probe.ts`) with a 1 s timeout: a positive result is cached with the scan session's, a negative one is remembered for 10 s so the `JobList` and its `PushScan` share one probe. If a plain attempt then gets no bytes at all, the probe runs once more with the full 3 s timeout and the step is retried over TLS when it succeeds. A TLS attempt that fails before anything is written (connect, handshake, or a silent welcome) is retried once after 300 ms. The TLS connection takes the scan session's SNI name and `PRINTER_CERT_FINGERPRINT` pin. Some FF-680W firmware (SP18P4 18.61, issue #260) serves port 1865 over TLS; the exchange inside is the same. Job control over TLS runs only for the FF-680W and DS-575W: for a printer whose job control is inferred, a step on a TLS port is skipped, and the request is answered without it.
+The connection uses the transport the scan session will: TLS when port 1865 is TLS, plain TCP otherwise. A TLS printer sends its welcome only inside TLS, so a plain connection to it gets nothing. `PRINTER_PROTOCOL=esci2` selects TLS and the other explicit values plain TCP. Under `auto` the probe's TLS step runs first (`detectTls` in `src/protocol-probe.ts`) with a 1 s timeout: a positive result is cached with the scan session's, a negative one is remembered for 10 s so the `JobList` and its `PushScan` share one probe. If a plain attempt then gets no bytes at all, the probe runs once more with the full 3 s timeout and the step is retried over TLS when it succeeds. A TLS attempt that fails before anything is written (connect, handshake, or a silent welcome) is retried once after 300 ms. The TLS connection takes the scan session's SNI name and `PRINTER_CERT_FINGERPRINT` pin. Some FF-680W firmware (SP18P4 18.61, issue #260) serves port 1865 over TLS; the exchange inside is the same. Job control over TLS runs only for the FF-680W, DS-575W and ES-C320W (whose port 1865 is always TLS, issue #212): for a printer whose job control is inferred, a step on a TLS port is skipped, and the request is answered without it.
 
 The `JobList` response echoes the request's `CapabilityIn` values as `CapabilityOut`. The `PushScan` that follows a `JobList` arrives on a fresh connection (about 0.7 s later on the FF-680W). An admitted `PushScan` holds the scan slot through its `JOBR` round-trip; a `JobList` never takes the slot.
 
-Job control follows the request, not the model: v1 and v2 requests get none, except from the FF-680W and DS-575W, whose job control is confirmed on the wire and runs whatever version they send. For those two a job-control failure is answered with `ERROR`. For any other printer job control is inferred from the request: its first v3 request logs that once, and a failure warns and the scan carries on. `src/job-control.ts` runs the exchanges; `buildPushScanServerOptions` in `src/startup.ts` routes them.
+Job control follows the request, not the model: v1 and v2 requests get none, except from the FF-680W, DS-575W and ES-C320W, whose job control is confirmed on the wire and runs whatever version they send. For those three a job-control failure is answered with `ERROR`. For any other printer job control is inferred from the request: its first v3 request logs that once, and a failure warns and the scan carries on. `src/job-control.ts` runs the exchanges; `buildPushScanServerOptions` in `src/startup.ts` routes them.
 
 ## Scan session variants on port 1865
 
@@ -277,7 +277,7 @@ Every ESC/I-2 reply frame is 64 bytes: the 12-byte `<NAME>x<length>` header, the
 
 A stop names the cause, e.g. `POST_MODE_STAT: the printer reported an error (ADF PJ) — clear it on the printer and scan again`. On `BUSY` or `WUP` the session drains any body unread, asks again every 100 ms, and reads the source and errors only from the first ready reply, logging one debug line per wait and per change of code. The wait's deadline is `ESCI2_TIMEOUT_MS`, counted from the first busy reply, since the per-reply timeout restarts on every answer. Past it the scan stops with `Timeout in state POST_MODE_STAT — still waiting after 60000ms: the printer reports it is busy (BUSY)`.
 
-Lowercase `#err` is the header token. Uppercase `#ERR` tokens are status errors (below), judged as such even when a printer puts them inline in the block; an `IMG` reply carrying one stops the session, whatever its unit. No replay fixture's block carries `#nrd` or `#err`.
+Lowercase `#err` is the header token. Uppercase `#ERR` tokens are status errors (below), judged as such even when a printer puts them inline in the block; an `IMG` reply carrying one stops the session, whatever its unit. On the ES-C320W, a stop on an `IMG` reply first closes the job ([A printer error mid-transfer](#a-printer-error-mid-transfer)). No replay fixture's block carries `#nrd` or `#err`.
 
 #### Source
 
@@ -296,7 +296,7 @@ Each `#ERR` token is a 4-character unit (`ADF`, `FB`, `TPU`) and a code. The ses
 - An error on any other unit warns once per process per model and set of codes (repeats go to `debug`), and the scan carries on.
 - `ADF PE` on a flatbed scan is a state, not a fault, and isn't reported.
 
-No code is always fatal and none is exempt. An ADF-only printer stops on `ADF PE` when its feeder is still empty just before PARA, while on a printer with both sources an empty feeder can't stop a scan, because `ADF PE` makes the flatbed the source. Every replay fixture's status before PARA is clear for its source: empty on ADF sessions, `ADF PE` alone on flatbed ones. Only the status reply is judged; the `#ERR` tokens some printers (FF-680W, DS-575W) put in their `CAPA` and `RESA` replies list error codes, not errors the printer is reporting now.
+No code is always fatal and none is exempt. An ADF-only printer stops on `ADF PE` when its feeder is still empty just before PARA, except the ES-C320W (matched by its INFO product name): it holds the sheet behind a lever and reports `ADF PE` until the scan starts, so its scan goes ahead, and with a truly empty feeder it tries to feed and then reports `ADF PJ` itself (issue #212). On a printer with both sources an empty feeder can't stop a scan, because `ADF PE` makes the flatbed the source. Every replay fixture's status before PARA is clear for its source: empty on ADF sessions, `ADF PE` alone on flatbed ones. Only the status reply is judged; the `#ERR` tokens some printers (FF-680W, DS-575W) put in their `CAPA` and `RESA` replies list error codes, not errors the printer is reporting now.
 
 ### IMG loop
 
@@ -308,6 +308,10 @@ Each `IMG` returns a 64-byte metadata reply whose `IMGx<hex-length>` header give
 - **Flatbed:** always, since the glass holds one page.
 
 A page's side comes from the `#typIMGA` (front) or `#typIMGB` (back) token in its `#pst` / `#pen` replies; the graph updates `ctx.pageSide` on every IMG_META reply ([Duplex back pages](#duplex-back-pages)).
+
+### A printer error mid-transfer
+
+When an `IMG` reply stops an ES-C320W session (by INFO product name), the job is closed before the scan fails: any body the reply declares is pure-read, then STAT is asked every second while it reports an error on the scanned unit (paper empty aside), a `#err`, or `#nrd` BUSY / WUP, for up to 5 minutes. Then FIN, and UNLOCK 1 s after its reply. Without this the ES-C320W stays busy after a jam (`ADF PPRT`) or failed feed (`ADF PJ`), ignores its Start button, and sends a `PushScan` with no job every 60 s until power-cycled (issue #212). It sends `ScanEnd` once the job is closed. Any other printer fails straight away, as before; widening this needs a jam test on that model. If the wait itself fails (the connection drops, the scanner stops replying, the scan is cancelled), the error still names the printer's error first.
 
 ### POSTSCAN drain
 
@@ -344,13 +348,14 @@ Three optional fields are covered where they act: `monoGammaClass` ([PARA layout
 
 ### Capability-derived fields
 
-Five fields are never on an override. Every session, model override or generic dialect alike, derives them from the printer's own INFO and CAPA replies (`capabilityFields` in `src/esci2/derivation.ts`):
+Six fields are never on an override. Every session, model override or generic dialect alike, derives them from the printer's own INFO and CAPA replies (`capabilityFields` in `src/esci2/derivation.ts`):
 
 | Field                    | Derived as                                                                                                                              |
 | ------------------------ | --------------------------------------------------------------------------------------------------------------------------------------- |
 | `#QIT` / `#CCT` segments | Sent when `#QITLIST` lists `OFF` / `#CCTLIST` lists `COL`, the values the composer sends                                                |
 | ADF duplex               | `#ADFDPLX` in CAPA and an ADF scan area in INFO. An `adf-duplex` PARA for a printer without it is refused before it is sent             |
 | PARA profile             | `adf-crp` when CAPA lists `#ADFCRP` and INFO has no flatbed scan area, else standard                                                    |
+| `DFL1` / `#CRP`          | `adf-crp` only: `DFL1` when CAPA lists `#ADFDFL1`, `#CRPi0000000` when it lists a `#CRP` range (ES-C320W lists neither, issue #212)     |
 | Source detection         | Read from the status before PARA when INFO advertises both scan areas, else fixed to the one source                                     |
 | Back-page rotation       | Duplex back pages turned 180° when the ADF is duplex and INFO reports it two-pass (`#ADFDPLX2SCN`), else left as the printer sends them |
 
@@ -399,7 +404,7 @@ Within a dialect, the standard profile's source variants differ in up to three p
 
 The third is the `#ACQ` scan window, the dialect's window for that source, so whether it differs is per model. On the ET-4950 family the ADF window starts at x `0000069` where the flatbed's starts at `0000000`; the XP-7100's windows are identical, both at x 0. Everything else is identical across sources: the three RGB gamma tables (`#GMTRED` / `#GMTGRN` / `#GMTBLU`), the CMX matrix, the 1 MB buffer-size token, and the `#RSM` / `#RSS` resolution fields, which scale with the wire resolution on every dialect ([Scan resolution and JPEG quality](#scan-resolution-and-jpeg-quality)) along with the window. Duplex comes from Sides: the session threads `PushScanIDIn[0]` as `ctx.duplex`, which `makeParaSpec` folds into the `adf-duplex` source axis.
 
-The `adf-crp` profile (FF-680W, DS-575W) has no per-source token. Its sides axis is a `DPLX` token inside the `#ADFCRP…DFL1` prefix. The `#ADFCRP` flag bytes (skew, double-feed, duplex) are GUI-only scan options the service doesn't model, so the composer pins the FF-680W's values.
+The `adf-crp` profile (FF-680W, DS-575W) has no per-source token. Its sides axis is a `DPLX` token inside the `#ADFCRP…DFL1` prefix. The `#ADFCRP` flag bytes (skew, double-feed, duplex) are GUI-only scan options the service doesn't model, so the composer pins the FF-680W's values, except that `DFL1` and `#CRPi0000000` go out only when CAPA lists them (see [Capability-derived fields](#capability-derived-fields)).
 
 **Action.** The printer streams JPEG whatever the panel's Action, and PDF is composed on the host, so the printer is never told "PDF". The body is action-invariant on most dialects (ET-4950 family, ET-2750, ET-4800), and the ADF replay tests reuse one Frida JPG capture for both `action='jpg'` and `action='pdf'`. The XP-7100 is the exception: its override carries per-action gamma and CMX classes, so its PARA differs between JPG and PDF even though its image stream doesn't. (The committed flatbed JPG and PDF captures are separate Frida sessions, so they differ slightly in polling cadence, but not in structure.)
 

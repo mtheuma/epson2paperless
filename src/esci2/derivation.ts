@@ -28,6 +28,10 @@ export interface DerivedCapabilities {
   sourceDetection: SourceDetection;
   /** PARA layout: "adf-crp" for an ADF-only printer whose ADF can crop. */
   paraProfile: ParaProfile;
+  /** CAPA lists ADF double-feed detection level 1 (`#ADFDFL1…`). */
+  dfl1: boolean;
+  /** CAPA lists a crop size (`#CRPRANG…`), so PARA may send `#CRP`. */
+  crp: boolean;
   /** Duplex back pages arrive turned 180°: a two-pass ADF turns the sheet over. */
   duplexBackRotated: boolean;
 }
@@ -57,6 +61,13 @@ const RULES: {
   // "No flatbed" is redundant on every printer seen so far (only ADF-only
   // printers list #ADFCRP), but it is the documented rule.
   paraProfile: (info, capa) => (capa.adfCrop && !sourcesOf(info).flatbed ? "adf-crp" : "standard"),
+  // The FF-680W lists "#ADFDFL1DFL3", the DS-575W "#ADFDFL1"; the ES-C320W
+  // lists no level at all (issue #212).
+  dfl1: (_info, capa) =>
+    capa.segments.some((s) => s.startsWith("#ADFDFL") && listItems(s.slice(4)).includes("DFL1")),
+  // A #CRP range ("#CRPRANGi-000020d020"); the ES-C320W lists "#CR2RANG"
+  // instead, a different key, which the service doesn't use.
+  crp: (_info, capa) => capa.segments.some((s) => s.startsWith("#CRP")),
   // Single-pass ("1SCN"), no duplex type, or no duplex ADF: back pages
   // arrive the same way up as the front.
   duplexBackRotated: (info, capa) => RULES.adfDuplex(info, capa) && info.adfDuplexType === "2SCN",
@@ -84,6 +95,7 @@ export function capabilityFields(derived: DerivedCapabilities): CapabilityFields
     adfDuplex: derived.adfDuplex,
     optionalSegments: { qit: derived.qit, cct: derived.cct },
     paraProfile: derived.paraProfile,
+    adfCrpSegments: { dfl1: derived.dfl1, crp: derived.crp },
     sourceDetection: derived.sourceDetection,
     duplexBackRotated: derived.duplexBackRotated,
   };
