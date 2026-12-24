@@ -14,6 +14,32 @@ export interface Extents {
 // scan window, colour mode, and the gamma/CMX class data (all override-supplied).
 export type ParaProfile = "standard" | "adf-crp";
 
+/**
+ * The optional parts of an adf-crp PARA, in the order they are sent. `true`
+ * sends the part; `false` leaves it out, since a printer that doesn't list
+ * one can reject the whole PARA (`#parFAIL`).
+ */
+export interface AdfCrpSegments {
+  /** The `SKEW` flag in the `#ADFCRP` prefix: skew correction. */
+  skew: boolean;
+  /** The `DFL1` flag in the `#ADFCRP` prefix: double-feed detection. */
+  dfl1: boolean;
+  /** The `#CRPi0000000` segment: crop size. */
+  crp: boolean;
+  /** The `#DFA` segment: the length range double feeds are looked for in. */
+  dfa: boolean;
+  /** The `#LAMOFF` segment. */
+  lam: boolean;
+}
+
+const ALL_ADF_CRP_SEGMENTS: AdfCrpSegments = {
+  skew: true,
+  dfl1: true,
+  crp: true,
+  dfa: true,
+  lam: true,
+};
+
 export interface ParaSpec {
   source: "flatbed" | "adf-simplex" | "adf-duplex";
   action: "jpg" | "pdf";
@@ -64,14 +90,15 @@ export interface ParaSpec {
   /**
    * adf-crp only: the second #DFA value, in 1/100 inch. Unset sends 1550,
    * the captured FF-680W / DS-575W value (their ADF area's height). The
-   * generic dialect sets it from the printer's own ADF area.
+   * generic dialect sets it from the printer's own ADF area. Unused when
+   * adfCrpSegments leaves #DFA out.
    */
   adfCrpDfaLength?: number;
   /**
-   * adf-crp only: whether the `DFL1` flag and the `#CRPi0000000` segment are
-   * sent. Unset sends both, the captured FF-680W / DS-575W bytes.
+   * adf-crp only: which optional parts are sent. Unset sends them all, the
+   * captured FF-680W / DS-575W bytes.
    */
-  adfCrpSegments?: { dfl1: boolean; crp: boolean };
+  adfCrpSegments?: AdfCrpSegments;
 }
 
 /** Reference DPI the standard profile's override windows are captured at. */
@@ -88,7 +115,6 @@ function renderStandardPrefix(resolution: number, jpegQuality: number): Buffer {
   );
 }
 
-const ADF_CRP_PREFIX_HEAD = "#ADFCRP SKEW";
 // The overrides' adfExtents are captured at this DPI; both the RSM/RSS
 // resolution fields and the #ACQ scan window scale linearly off it. For the FF-680W
 // only 200 and 300 are wire-verified — see
@@ -137,9 +163,12 @@ export function scaleEdges(e: Extents, scale: number): Extents {
 
 const ADF_CRP_DFA_LENGTH = 1550;
 
-function renderAdfCrpTrailerBeforeAcq(dfaLength: number, crp: boolean): Buffer {
+function renderAdfCrpTrailerBeforeAcq(dfaLength: number, segments: AdfCrpSegments): Buffer {
   return Buffer.from(
-    (crp ? "#CRPi0000000" : "") + `#DFAi0000000i${pad7(dfaLength)}` + "#LAMOFF " + "#PAGd000",
+    (segments.crp ? "#CRPi0000000" : "") +
+      (segments.dfa ? `#DFAi0000000i${pad7(dfaLength)}` : "") +
+      (segments.lam ? "#LAMOFF " : "") +
+      "#PAGd000",
     "ascii",
   );
 }
@@ -288,7 +317,7 @@ function composeAdfCrpPara(spec: ParaSpec): Buffer {
   const resolution = spec.resolution ?? ADF_CRP_BASE_DPI;
   const jpegQuality = spec.jpegQuality ?? 90;
   const dplx = spec.source === "adf-duplex" ? "DPLX" : "";
-  const segments = spec.adfCrpSegments ?? { dfl1: true, crp: true };
+  const segments = spec.adfCrpSegments ?? ALL_ADF_CRP_SEGMENTS;
 
   // Colour mode selects the #COL code and gamma LUT. Greyscale needs the
   // single-channel monoGammaClass; colour uses the RGB gammaClass triplet. A
@@ -300,7 +329,8 @@ function composeAdfCrpPara(spec: ParaSpec): Buffer {
   const gammaName = grayscale ? spec.monoGammaClass! : spec.gammaClass[spec.action];
 
   const prefix = Buffer.from(
-    ADF_CRP_PREFIX_HEAD +
+    "#ADFCRP " +
+      (segments.skew ? "SKEW" : "") +
       dplx +
       (segments.dfl1 ? "DFL1" : "") +
       `#RSMi${pad7(resolution)}` +
@@ -318,7 +348,7 @@ function composeAdfCrpPara(spec: ParaSpec): Buffer {
     Buffer.from(`#GMM${spec.gmm}`, "ascii"),
     GAMMA_CLASSES[gammaName],
     CMX_CLASSES[cmxName],
-    renderAdfCrpTrailerBeforeAcq(spec.adfCrpDfaLength ?? ADF_CRP_DFA_LENGTH, segments.crp),
+    renderAdfCrpTrailerBeforeAcq(spec.adfCrpDfaLength ?? ADF_CRP_DFA_LENGTH, segments),
     renderAcq(acq),
     TRAILING_BSZ,
   ]);

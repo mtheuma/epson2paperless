@@ -185,7 +185,7 @@ describe("buildGenericDialect", () => {
 
   it("takes the crop-mode #DFA length from the printer's ADF area", () => {
     const adf = "#ADFAREAd850i0001400#ADFALGNCNTR";
-    const entry = buildGenericDialect(info(adf), capa("#ADFCRP " + NEUTRAL_CAPA));
+    const entry = buildGenericDialect(info(adf + "#DFMd100"), capa("#ADFCRP " + NEUTRAL_CAPA));
     const spec = {
       ...makeParaSpec(entry, "adf-simplex", "jpg", 200),
       ...genericParaFields(entry),
@@ -248,7 +248,13 @@ describe("the generic dialect on the ES-C320W (issue #212)", () => {
 
   it("is adf-crp without the DFL1 flag and the #CRP segment", () => {
     expect(entry.paraProfile).toBe("adf-crp");
-    expect(entry.adfCrpSegments).toEqual({ dfl1: false, crp: false });
+    expect(entry.adfCrpSegments).toEqual({
+      skew: true,
+      dfl1: false,
+      crp: false,
+      dfa: true,
+      lam: true,
+    });
   });
 
   it.each(["adf-simplex", "adf-duplex"] as const)(
@@ -265,4 +271,26 @@ describe("the generic dialect on the ES-C320W (issue #212)", () => {
       expect(codes).toEqual(expect.arrayContaining(["DFA", "LAM", "PAG", "ACQ", "BSZ"]));
     },
   );
+});
+
+describe("the generic dialect on a crop-mode scanner that lists no optional segment", () => {
+  // Synthetic: every crop-mode printer recorded so far lists SKEW, #LAMLIST
+  // and #DFM. One that lists none of them must not be sent them.
+  const entry = buildGenericDialect(
+    info("#ADFDPLX1SCN#ADFAREAd850i0001550#ADFALGNCNTR"),
+    capa("#ADFDPLX#ADFCRP " + NEUTRAL_CAPA),
+  );
+
+  it.each([
+    ["adf-simplex", ["CRP "]],
+    ["adf-duplex", ["CRP ", "DPLX"]],
+  ] as const)("composes a %s PARA with only the segments every scanner takes", (source, flags) => {
+    const segments = parseParaSegments(
+      composePara({ ...makeParaSpec(entry, source, "pdf", 200), ...genericParaFields(entry) }),
+    );
+    expect(segments[0]).toMatchObject({ code: "ADF", values: flags });
+    const codes = segments.map((s) => s.code);
+    for (const code of ["CRP", "DFA", "LAM"]) expect(codes).not.toContain(code);
+    expect(codes.slice(-3)).toEqual(["PAG", "ACQ", "BSZ"]);
+  });
 });

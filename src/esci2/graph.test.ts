@@ -2544,7 +2544,10 @@ describe("esci2Graph — generic dialect", () => {
   it("sends the generic window at the wire DPI, clipped to the scan area", () => {
     // ADF-only crop-mode printer: the full ADF area (8.5 in wide). Scaling the
     // 200-DPI reference to 75 DPI would round to 638 px, one past the edge.
-    const info = Buffer.from("#PRDh010PID FFFF        #ADFAREAd850i0001550#ADFALGNCNTR", "ascii");
+    const info = Buffer.from(
+      "#PRDh010PID FFFF        #ADFAREAd850i0001550#ADFALGNCNTR#DFMd100",
+      "ascii",
+    );
     const capa = Buffer.from(
       "#ADFCRP #GMMLISTUG10UG18#CMXLISTUNITUM08#FMTLISTRAW JPG #RSMLISTd075d200#RSSLISTd075d200",
       "ascii",
