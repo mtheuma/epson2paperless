@@ -18,3 +18,22 @@ export function splitHashSegments(body: Buffer): string[] {
   }
   return out;
 }
+
+const SERIAL_SEGMENT = "#S/Nh";
+
+/**
+ * An INFO body with its serial number (`#S/Nh` + three hex digits of length,
+ * then that many bytes) overwritten with `*`, so a debug log pasted into a
+ * public issue doesn't carry it. Lengths are kept, so the dump stays
+ * byte-aligned with the reply.
+ */
+export function redactSerial(info: Buffer): Buffer {
+  const at = info.indexOf(SERIAL_SEGMENT, 0, "latin1");
+  if (at === -1) return info;
+  const lengthAt = at + SERIAL_SEGMENT.length;
+  const length = Number.parseInt(info.toString("latin1", lengthAt, lengthAt + 3), 16);
+  if (!Number.isInteger(length)) return info;
+  const out = Buffer.from(info);
+  out.fill("*", lengthAt + 3, Math.min(lengthAt + 3 + length, out.length));
+  return out;
+}

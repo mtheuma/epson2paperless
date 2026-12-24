@@ -8,8 +8,8 @@ import {
   escapeBody,
   keepMidTransferError,
   nameInitPollEarlyStop,
-  redactSerial,
 } from "./graph.js";
+import { redactSerial } from "./segments.js";
 import { buildEsci2Command } from "./commands.js";
 import { buildFsX } from "../commands-fs.js";
 import { applyEntrySourceOverride } from "./dialects/dispatch.js";

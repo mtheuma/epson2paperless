@@ -120,6 +120,73 @@ describe("buildDiagnostic", () => {
     expect(diagnostic).toContain("UNITUM08");
   });
 
+  describe("the advertised key sets", () => {
+    const lineOf = (label: string, replies: { info?: string; capa?: string }) =>
+      buildDiagnostic({
+        infoBody: Buffer.from(replies.info ?? "", "latin1"),
+        capaBody: Buffer.from(replies.capa ?? "", "latin1"),
+        transport: "plain",
+        fingerprint: "keys",
+      })
+        .split("\n")
+        .find((line) => line.startsWith(`${label}:`))
+        ?.slice(19);
+
+    // The ES-C320W's CAPA (issue #212), shortened.
+    const ES_C320W =
+      "#ADFDPLX#ADFLDF #ADFNSDF#ADFCRP #ADFSKEW#ADFRSMSLISTd200d300d600#FMTLISTJPG " +
+      "#JPGRANGd001d100#CR2RANGi-000200d200#LAMLISTON  OFF #eDCLISTON  OFF ";
+
+    it("lists CAPA's ADF flags, apart from its other keys", () => {
+      expect(lineOf("CAPA ADF flags", { capa: ES_C320W })).toBe("DPLX LDF NSDF CRP SKEW");
+      expect(lineOf("CAPA keys", { capa: ES_C320W })).toBe(
+        "ADFRSMSLIST, FMTLIST, JPGRANG, CR2RANG, LAMLIST, eDCLIST",
+      );
+    });
+
+    it("splits several flags in one segment, and drops a flag's value", () => {
+      expect(lineOf("CAPA ADF flags", { capa: "#ADFDFL1DFL3#ADFOVSNd000d000" })).toBe(
+        "DFL1 DFL3 OVSN",
+      );
+    });
+
+    it("keeps the unit in a flatbed key, and shows an unknown key without its value", () => {
+      expect(lineOf("CAPA keys", { capa: "#FB RSMSLISTd075#XYZi0000001#QRS\x00\x01" })).toBe(
+        "FB RSMSLIST, XYZ, QRS??",
+      );
+    });
+
+    it("lists INFO's keys once each, never a value: one of them is the serial number", () => {
+      const info =
+        "#ADFTYPEFEED#ADFASCN#FB ALGNLEFT#S/Nh010ABC1234567\x00\x00#S/NZZ987#DFMd100#EXI";
+      expect(lineOf("INFO keys", { info })).toBe("ADF, FB, S/N, DFM, EXI");
+      const block = buildDiagnostic({
+        infoBody: Buffer.from(info, "latin1"),
+        capaBody: Buffer.alloc(0),
+        transport: "tls",
+        fingerprint: "serial",
+      });
+      expect(block).not.toMatch(/ABC1234567|ZZ987/);
+    });
+
+    it("skips the serial field by its length, so a # inside it starts no key", () => {
+      // 16 bytes, as the FF-680W sends: ten characters, then binary.
+      const info = "#DSZi0001536#S/Nh010ABC123#XYZ\x00\x00\x02#\x01\x00#AFM#DFMd100";
+      expect(lineOf("INFO keys", { info })).toBe("DSZ, S/N, AFM, DFM");
+      expect(lineOf("INFO segments", { info })).toBe("4");
+    });
+
+    it("shows unprintable bytes in an INFO key as ?", () => {
+      expect(lineOf("INFO keys", { info: "#A\x01\x02#EXI" })).toBe("A??, EXI");
+    });
+
+    it("marks an empty set as (absent)", () => {
+      expect(lineOf("INFO keys", {})).toBe("(absent)");
+      expect(lineOf("CAPA ADF flags", { capa: "#GMMLISTUG10" })).toBe("(absent)");
+      expect(lineOf("CAPA keys", {})).toBe("(absent)");
+    });
+  });
+
   it("throws an UnsupportedDialectError naming the fingerprint and the reason", () => {
     expect(() => {
       throw new UnsupportedDialectError("xyz", "diagnostic body", "no scan area");

@@ -1,4 +1,6 @@
 import { parseCapaTokens, parseInfoTokens } from "./capabilities.js";
+import { listItems } from "./derivation.js";
+import { redactSerial } from "./segments.js";
 
 /**
  * Thrown when a session lands on a printer no model override matches and
@@ -23,6 +25,41 @@ export class UnsupportedDialectError extends Error {
   }
 }
 
+/** A key as one log-safe string: unprintable bytes show as "?". */
+const printable = (key: string) => key.replace(/[^\x20-\x7e]/g, "?").trimEnd();
+
+/**
+ * A segment's name without its value: "#COLLISTC024M008" → "COLLIST",
+ * "#ADFOVSNd000d000" → "ADFOVSN". A name ends at LIST or RANG, or before the
+ * first number (`d`, `h` or `i`, then digits).
+ */
+function segmentName(segment: string): string {
+  const name = segment.slice(1).match(/^.*?(?:LIST|RANG|(?=[dhi]-?\d)|$)/s)?.[0] ?? "";
+  return printable(name);
+}
+
+/** An ADF flag in CAPA ("#ADFSKEW"), as opposed to a list ("#ADFRSMSLISTd300d600"). */
+const isAdfFlag = (name: string) => name.startsWith("ADF") && !/(?:LIST|RANG)$/.test(name);
+
+/**
+ * What the replies advertise, by name only, so a report shows which optional
+ * PARA parts the printer lists. The raw bodies are in the debug log.
+ */
+function advertisedKeys(infoSegments: string[], capaSegments: string[]) {
+  const names = capaSegments.map(segmentName);
+  return {
+    // Only the three-character code: INFO holds the serial number (#S/N),
+    // and the block is made for pasting into a public issue.
+    info: [...new Set(infoSegments.map((s) => printable(s.slice(1, 4))))].join(", "),
+    // One segment can hold several flags ("#ADFDFL1DFL3").
+    adfFlags: names
+      .filter(isAdfFlag)
+      .flatMap((name) => listItems(name.slice(3)))
+      .join(" "),
+    capa: names.filter((name) => !isAdfFlag(name)).join(", "),
+  };
+}
+
 /**
  * Renders a copy-pasteable diagnostic block for an unrecognised printer: the
  * generic dialect's report, the UnsupportedDialectError, and the warning on a
@@ -39,7 +76,9 @@ export function buildDiagnostic(args: {
   transport: "tls" | "plain";
   fingerprint: string;
 }): string {
-  const info = parseInfoTokens(args.infoBody);
+  // The serial field can hold any byte, a "#" included, which would split it
+  // into false segments and show part of it as a key.
+  const info = parseInfoTokens(redactSerial(args.infoBody));
   const capa = parseCapaTokens(args.capaBody);
   const transportLabel = args.transport === "tls" ? "TLS" : "plain TCP";
   // Source caps derived from segment presence:
@@ -55,6 +94,7 @@ export function buildDiagnostic(args: {
   // diagnostic should still mark it as (absent). Matters most for CCT, where
   // present-vs-absent drives PARA-variant selection.
   const orAbsent = (s: string | null) => (s && s.length > 0 ? s : "(absent)");
+  const keys = advertisedKeys(info.segments, capa.segments);
   return [
     `CAPA fingerprint:  ${args.fingerprint}`,
     `PRD:               ${info.prdName ?? `PID ${info.prdPid ?? "(absent)"}`}`,
@@ -71,5 +111,8 @@ export function buildDiagnostic(args: {
     `CCT list:          ${orAbsent(capa.cctList)}`,
     `INFO segments:     ${info.segments.length}`,
     `CAPA segments:     ${capa.segments.length}`,
+    `INFO keys:         ${orAbsent(keys.info)}`,
+    `CAPA ADF flags:    ${orAbsent(keys.adfFlags)}`,
+    `CAPA keys:         ${orAbsent(keys.capa)}`,
   ].join("\n");
 }
