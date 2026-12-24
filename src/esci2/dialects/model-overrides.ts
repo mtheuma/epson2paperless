@@ -164,6 +164,13 @@ export interface CapabilityFields {
   optionalSegments: { qit: boolean; cct: boolean };
   /** PARA layout: "adf-crp" for the crop-mode ADF-only scanners, else "standard". */
   paraProfile: ParaProfile;
+  /**
+   * Whether an adf-crp PARA carries the `DFL1` flag in its `#ADFCRP` prefix
+   * and the `#CRPi0000000` segment: each only when CAPA lists it. The
+   * ES-C320W lists neither and answers a PARA with either one `#parFAIL`
+   * (issue #212). Unused by the standard profile.
+   */
+  adfCrpSegments: { dfl1: boolean; crp: boolean };
   /** How the session learns its source. */
   sourceDetection: SourceDetection;
   /**

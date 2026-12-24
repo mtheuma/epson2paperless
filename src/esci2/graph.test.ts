@@ -1,7 +1,15 @@
 import { afterEach, beforeEach, describe, it, expect, vi } from "vitest";
 import { EventEmitter } from "node:events";
 import { runScanSession, type SessionTransport } from "../scan-session.js";
-import { esci2Graph, ESCI2_REPLY_SIZE, ESCI2_TIMEOUT_MS, nameInitPollEarlyStop } from "./graph.js";
+import {
+  esci2Graph,
+  ESCI2_REPLY_SIZE,
+  ESCI2_TIMEOUT_MS,
+  escapeBody,
+  keepMidTransferError,
+  nameInitPollEarlyStop,
+  redactSerial,
+} from "./graph.js";
 import { buildEsci2Command } from "./commands.js";
 import { buildFsX } from "../commands-fs.js";
 import { applyEntrySourceOverride } from "./dialects/dispatch.js";
@@ -11,6 +19,7 @@ import {
   buildIsPacket,
   buildPassthruPacket,
   buildPurereadPacket,
+  buildUnlockPacket,
   parseIsPacket,
 } from "../protocol.js";
 import { parseCapaTokens, parseStatErrors } from "./capabilities.js";
@@ -561,25 +570,52 @@ describe("esci2Graph T24 — MODE_SWITCH / POST_MODE_STAT / PARA / TRDT / IMG_ME
     }
   });
 
-  it("IMG_META errors on #ERR token", () => {
+  it("IMG_META closes the ES-C320W's job on #ERR token, draining the declared body first", () => {
     const state = esci2Graph.states.IMG_META;
     expect(state.kind).toBe("decision");
     if (state.kind === "decision") {
-      const ctx = makeCtx();
+      const ctx = makeCtx({ infoBody: ES_C320W_INFO });
       // 12-byte header + #ERR token
       const payload = Buffer.from("IMG x0000020#ERRADF ", "ascii");
       const result = state.decide(ctx, { type: 0xa000, payload });
-      expect("error" in result).toBe(true);
+      expect(result).toEqual({ next: "ABORT_DRAIN", send: buildPurereadPacket(0x20) });
+      expect(ctx.abortError?.message).toMatch(/#ERRADF/);
     }
+  });
+
+  it("IMG_META fails straight away on a mid-transfer error from any other scanner", () => {
+    const state = esci2Graph.states.IMG_META;
+    if (state.kind !== "decision") throw new Error("IMG_META not a decision");
+    const ctx = makeCtx();
+    const payload = Buffer.from("IMG x0000020#ERRADF ", "ascii");
+    const result = state.decide(ctx, { type: 0xa000, payload });
+    expect("error" in result && result.error.message).toMatch(/#ERRADF/);
+    expect(ctx.abortError).toBeUndefined();
+  });
+
+  it("keeps the mid-transfer error when the wait for it to clear fails", () => {
+    const jam = new Error("IMG_META: the printer reported an error (ADF PJ)");
+    const drop = new Error("Transport closed unexpectedly in state ABORT_STAT");
+    const failed = keepMidTransferError(drop, makeCtx({ abortError: jam }));
+    expect(failed.message).toBe(
+      "IMG_META: the printer reported an error (ADF PJ) — the scan then failed while " +
+        "waiting for it to be cleared: Transport closed unexpectedly in state ABORT_STAT",
+    );
+    expect(failed.cause).toBe(drop);
+    // The job closed and the session failed with the error itself, or no error was waited out.
+    expect(keepMidTransferError(jam, makeCtx({ abortError: jam }))).toBe(jam);
+    expect(keepMidTransferError(drop, makeCtx())).toBe(drop);
+    expect(keepMidTransferError(drop, undefined)).toBe(drop);
   });
 
   it("IMG_META reads its header block as the status before PARA does, naming the stop", () => {
     const state = esci2Graph.states.IMG_META;
     if (state.kind !== "decision") throw new Error("IMG_META not a decision");
     const outcome = (tokens: string) => {
+      const ctx = makeCtx({ infoBody: ES_C320W_INFO });
       const payload = Buffer.from(`IMG x0000020${tokens}`.padEnd(64, "#---").slice(0, 64));
-      const result = state.decide(makeCtx(), { type: 0xa000, payload });
-      return "error" in result ? result.error.message : result.next;
+      const result = state.decide(ctx, { type: 0xa000, payload });
+      return ctx.abortError?.message ?? ("next" in result ? result.next : result.error.message);
     };
     // A jammed ADF mid-scan.
     expect(outcome("#errADF PJ  ")).toBe(
@@ -589,6 +625,48 @@ describe("esci2Graph T24 — MODE_SWITCH / POST_MODE_STAT / PARA / TRDT / IMG_ME
       /^IMG_META: the scanner is in use by another client \(RSVD\)/,
     );
     expect(outcome("#pst#typIMGF")).toBe("IMG_DATA");
+  });
+
+  it("closes the job after a mid-transfer error: STAT until cleared and ready, FIN, UNLOCK", () => {
+    const stat = esci2Graph.states.ABORT_STAT;
+    const drain = esci2Graph.states.ABORT_STAT_DRAIN;
+    const fin = esci2Graph.states.ABORT_FIN;
+    const unlock = esci2Graph.states.ABORT_UNLOCKING;
+    if (
+      stat.kind !== "decision" ||
+      drain.kind !== "decision" ||
+      fin.kind !== "decision" ||
+      unlock.kind !== "decision"
+    ) {
+      throw new Error("unexpected state kinds");
+    }
+    const STAT = buildPassthruPacket(buildEsci2Command("STAT"), ESCI2_REPLY_SIZE);
+    const jam = new Error("IMG_META: the printer reported an error (ADF PPRT)");
+    const ctx = makeCtx({ abortError: jam });
+    // The ES-C320W's status replies while its jam is cleared (issue #212).
+    const poll = (header: string, body: string) => {
+      const reply = Buffer.from(header.padEnd(64, "#---").slice(0, 64));
+      expect(stat.decide(ctx, { type: 0xa000, payload: reply })).toEqual({
+        next: "ABORT_STAT_DRAIN",
+        send: buildPurereadPacket(0x0c),
+      });
+      return drain.decide(ctx, { type: 0xa000, payload: Buffer.from(body) });
+    };
+    const again = { next: "ABORT_STAT", send: STAT, delayMs: 1000 };
+    expect(poll("STATx000000C", "#ERRADF PPRT")).toEqual(again);
+    expect(poll("STATx000000C#nrdBUSY", "#ERRADF PE  ")).toEqual(again);
+    expect(poll("STATx000000C", "#ERRADF PE  ")).toEqual({
+      next: "ABORT_FIN",
+      send: buildPassthruPacket(buildEsci2Command("FIN"), ESCI2_REPLY_SIZE),
+    });
+
+    const finReply = Buffer.from("FIN x0000000".padEnd(64, "#---"));
+    expect(fin.decide(ctx, { type: 0xa000, payload: finReply })).toEqual({
+      next: "ABORT_UNLOCKING",
+      delayMs: 1000,
+    });
+    expect(unlock.onEnter?.(ctx)).toEqual(buildUnlockPacket());
+    expect(unlock.decide(ctx, { type: 0xa101, payload: Buffer.alloc(0) })).toEqual({ error: jam });
   });
 
   it("IMG_META sets ctx fields and advances to IMG_DATA", () => {
@@ -651,6 +729,9 @@ describe("esci2Graph T24 — MODE_SWITCH / POST_MODE_STAT / PARA / TRDT / IMG_ME
     }
   });
 });
+
+/** The ES-C320W's INFO product name (issue #212), as `#PRDh008ES-C320W`. */
+const ES_C320W_INFO = Buffer.from("#PRDh008ES-C320W", "ascii");
 
 function makeCtx(
   overrides: Partial<import("./graph.js").Esci2Ctx> = {},
@@ -2432,6 +2513,25 @@ describe("esci2Graph — generic dialect", () => {
       expect(ctx.source).toBe("adf");
     });
 
+    it("ADF paper empty doesn't stop the ES-C320W, which reports it until it feeds", () => {
+      // Shaped on the ES-C320W's INIT1 replies (issue #212): ADF-only, so
+      // fixed to the ADF. Any other ADF-only printer still stops.
+      const info = (name: string) =>
+        Buffer.from(`#ADFTYPEFEED#ADFDPLX1SCN#ADFAREAd850i0001550#PRDh008${name}`, "ascii");
+      const capa = Buffer.from(
+        "#ADFDPLX#ADFCRP #FMTLISTJPG #GMMLISTUG10UG18#CMXLISTUNITUM08" +
+          "#RSMLISTd200d300d600#RSSLISTd200d300d600#ADFRSMSLISTd200d300d600",
+        "ascii",
+      );
+      const empty = [statHeader(12), Buffer.from("#ERRADF PE  ")] as const;
+      const escan = statusBeforePara(...empty, { info: info("ES-C320W"), capa });
+      expect(escan.ctx.entry?.sourceDetection).toBe("fixed-adf");
+      expect("next" in escan.result && escan.result.next).toBe("PARA");
+      expect(escan.ctx.source).toBe("adf");
+      const other = statusBeforePara(...empty, { info: info("ES-X999W"), capa });
+      expect("error" in other.result && other.result.error.message).toMatch(/\(ADF PE\)/);
+    });
+
     it("an ADF error other than paper empty → ADF, and it ends the session before PARA", () => {
       const { ctx, result } = statusBeforePara(statHeader(12), Buffer.from("#ERRADF PJ  "));
       expect(ctx.source).toBe("adf");
@@ -2516,5 +2616,35 @@ describe("esci2Graph — generic dialect", () => {
     } finally {
       warn.mockRestore();
     }
+  });
+});
+
+describe("escapeBody", () => {
+  it("keeps printable ASCII and escapes every other byte as \\xNN", () => {
+    const body = Buffer.concat([
+      Buffer.from("#ADFCRP SKEW", "ascii"),
+      Buffer.from([0x00, 0x0a, 0xff, 0x7f]),
+    ]);
+    expect(escapeBody(body)).toBe("#ADFCRP SKEW\\x00\\x0a\\xff\\x7f");
+  });
+});
+
+describe("redactSerial", () => {
+  const ascii = (text: string) => Buffer.from(text, "latin1");
+
+  it("overwrites the serial's bytes with *, keeping every length", () => {
+    const info = ascii("#DSZi0001536#S/Nh010ABC1234567\x00\x00\x02\x00\x00\x00#AFM#DFMd100");
+    expect(redactSerial(info).toString("latin1")).toBe(
+      "#DSZi0001536#S/Nh010****************#AFM#DFMd100",
+    );
+  });
+
+  it("leaves a body without a serial as it is", () => {
+    const info = ascii("#ADFAREAd850i0001550#PRDh008ES-C320W");
+    expect(redactSerial(info)).toBe(info);
+  });
+
+  it("stops at the end of a truncated body", () => {
+    expect(redactSerial(ascii("#S/Nh010ABC1")).toString("latin1")).toBe("#S/Nh010****");
   });
 });

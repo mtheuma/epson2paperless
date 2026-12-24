@@ -220,3 +220,49 @@ describe("buildGenericDialect", () => {
     });
   });
 });
+
+/**
+ * The ES-C320W's INIT1 replies, as its debug log dumped them (issue #212),
+ * with the serial number zeroed. It lists neither ADF double-feed level 1 nor
+ * a #CRP range, and answers a PARA carrying `DFL1` or `#CRPi0000000` with
+ * #parFAIL; without both, it scans (hardware-verified 2026-12-21).
+ */
+const ES_C320W_INFO = Buffer.from(
+  "#ADFTYPEFEED#ADFDPLX1SCN#ADFFORDPF1N#ADFPREF#ADFALGNCNTR#ADFASCN#ADFAREAd850i0001550" +
+    "#ADFAMINd200d200#ADFAMAXd850i0012000#ADFRESOd600#ADFRCVR#ADFOVSNd000d000#ADFCRST#ADFCARD" +
+    "#IMXi0065535i0065535#PRDh008ES-C320W#VERh008ADF 05PB#PRVh01108.10.GF05PB.FY22\x00\x00\x00" +
+    "#DSZi0001536#S/Nh0100000000000\x00\x00\x02\x00\x00\x00#AFM#DFMd100#EXI",
+  "latin1",
+);
+const ES_C320W_CAPA = ascii(
+  "#ADFDPLX#ADFPEDT#ADFLDF #ADFNSDF#ADFEJCT#ADFCRP #ADFSKEW#ADFOVSN#ADFRSMSLISTd200d300d600" +
+    "#COLLISTC024M008R008G008B008#FMTLISTJPG #JPGRANGd001d100#GMMLISTUG10UG18" +
+    "#GMTLISTRED GRN BLU MONO#CMXLISTUNITUM08" +
+    "#RSMLISTd050d075d100d150d200d240d300d360d400d600" +
+    "#RSSLISTd050d075d100d150d200d240d300d360d400d600" +
+    "#CR2RANGi-000200d200#LAMLISTON  OFF #eDCLISTON  OFF #APLLISTNONEESP ",
+);
+
+describe("the generic dialect on the ES-C320W (issue #212)", () => {
+  const entry = buildGenericDialect(parseInfoTokens(ES_C320W_INFO), parseCapaTokens(ES_C320W_CAPA));
+
+  it("is adf-crp without the DFL1 flag and the #CRP segment", () => {
+    expect(entry.paraProfile).toBe("adf-crp");
+    expect(entry.adfCrpSegments).toEqual({ dfl1: false, crp: false });
+  });
+
+  it.each(["adf-simplex", "adf-duplex"] as const)(
+    "composes a %s PARA without them, keeping #DFA and #LAMOFF",
+    (source) => {
+      const para = composePara({
+        ...makeParaSpec(entry, source, "pdf", 200),
+        ...genericParaFields(entry),
+      });
+      const prefix = source === "adf-duplex" ? "#ADFCRP SKEWDPLX#RSM" : "#ADFCRP SKEW#RSM";
+      expect(para.toString("latin1").startsWith(prefix)).toBe(true);
+      const codes = parseParaSegments(para).map((s) => s.code);
+      expect(codes).not.toContain("CRP");
+      expect(codes).toEqual(expect.arrayContaining(["DFA", "LAM", "PAG", "ACQ", "BSZ"]));
+    },
+  );
+});

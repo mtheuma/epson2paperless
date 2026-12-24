@@ -67,6 +67,11 @@ export interface ParaSpec {
    * generic dialect sets it from the printer's own ADF area.
    */
   adfCrpDfaLength?: number;
+  /**
+   * adf-crp only: whether the `DFL1` flag and the `#CRPi0000000` segment are
+   * sent. Unset sends both, the captured FF-680W / DS-575W bytes.
+   */
+  adfCrpSegments?: { dfl1: boolean; crp: boolean };
 }
 
 /** Reference DPI the standard profile's override windows are captured at. */
@@ -132,9 +137,9 @@ export function scaleEdges(e: Extents, scale: number): Extents {
 
 const ADF_CRP_DFA_LENGTH = 1550;
 
-function renderAdfCrpTrailerBeforeAcq(dfaLength: number): Buffer {
+function renderAdfCrpTrailerBeforeAcq(dfaLength: number, crp: boolean): Buffer {
   return Buffer.from(
-    "#CRPi0000000" + `#DFAi0000000i${pad7(dfaLength)}` + "#LAMOFF " + "#PAGd000",
+    (crp ? "#CRPi0000000" : "") + `#DFAi0000000i${pad7(dfaLength)}` + "#LAMOFF " + "#PAGd000",
     "ascii",
   );
 }
@@ -283,6 +288,7 @@ function composeAdfCrpPara(spec: ParaSpec): Buffer {
   const resolution = spec.resolution ?? ADF_CRP_BASE_DPI;
   const jpegQuality = spec.jpegQuality ?? 90;
   const dplx = spec.source === "adf-duplex" ? "DPLX" : "";
+  const segments = spec.adfCrpSegments ?? { dfl1: true, crp: true };
 
   // Colour mode selects the #COL code and gamma LUT. Greyscale needs the
   // single-channel monoGammaClass; colour uses the RGB gammaClass triplet. A
@@ -296,7 +302,7 @@ function composeAdfCrpPara(spec: ParaSpec): Buffer {
   const prefix = Buffer.from(
     ADF_CRP_PREFIX_HEAD +
       dplx +
-      "DFL1" +
+      (segments.dfl1 ? "DFL1" : "") +
       `#RSMi${pad7(resolution)}` +
       `#RSSi${pad7(resolution)}` +
       colSegment +
@@ -312,7 +318,7 @@ function composeAdfCrpPara(spec: ParaSpec): Buffer {
     Buffer.from(`#GMM${spec.gmm}`, "ascii"),
     GAMMA_CLASSES[gammaName],
     CMX_CLASSES[cmxName],
-    renderAdfCrpTrailerBeforeAcq(spec.adfCrpDfaLength ?? ADF_CRP_DFA_LENGTH),
+    renderAdfCrpTrailerBeforeAcq(spec.adfCrpDfaLength ?? ADF_CRP_DFA_LENGTH, segments.crp),
     renderAcq(acq),
     TRAILING_BSZ,
   ]);

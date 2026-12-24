@@ -10,7 +10,7 @@ import {
 } from "../scan-session.js";
 import { resolveSessionTimestamp } from "../output.js";
 import type { WhitePoint } from "../postprocess/auto-color.js";
-import { esci2Graph, type Esci2Ctx } from "./graph.js";
+import { esci2Graph, keepMidTransferError, type Esci2Ctx } from "./graph.js";
 import { withEsci2UnlockOnDestroy, withTlsErrorLabels } from "./transport.js";
 import { supportsWireGrayscale } from "./dialects/model-overrides.js";
 import type { PaperlessUploadOptions } from "../paperless-upload.js";
@@ -242,7 +242,7 @@ export async function runEsci2Scan(
     paperless: session.paperless,
     onSessionEnd: session.onSessionEnd,
   });
-  if (!result.ok) throw result.reason;
+  if (!result.ok) throw keepMidTransferError(result.reason, result.finalCtx);
 }
 
 /**
@@ -274,5 +274,5 @@ export async function runEsci2ScanOverPlain(
     paperless: session.paperless,
     onSessionEnd: session.onSessionEnd,
   });
-  if (!result.ok) throw result.reason;
+  if (!result.ok) throw keepMidTransferError(result.reason, result.finalCtx);
 }
