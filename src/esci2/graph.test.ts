@@ -8,6 +8,7 @@ import {
   escapeBody,
   keepMidTransferError,
   nameInitPollEarlyStop,
+  type Esci2Ctx,
 } from "./graph.js";
 import { redactSerial } from "./segments.js";
 import { buildEsci2Command } from "./commands.js";
@@ -391,6 +392,30 @@ describe("esci2Graph T24 — twoPhaseRead (INIT2 TPR)", () => {
 
   it("INIT2_INFO_DATA is a decision state (validates body length)", () => {
     expect(esci2Graph.states.INIT2_INFO_DATA.kind).toBe("decision");
+  });
+
+  it("INIT2_INFO_DATA logs the maintenance INFO at debug, with the serial masked", () => {
+    const state = esci2Graph.states.INIT2_INFO_DATA;
+    if (state.kind !== "decision") throw new Error("INIT2_INFO_DATA not a decision");
+    const payload = Buffer.from("#PRDh007FF-680W\x00#S/Nh00AABC1234567#als#npdd001", "latin1");
+    const ctx = { tprDeclaredLength: payload.length } as Esci2Ctx;
+    const previousLevel = getLogLevel();
+    setLogLevel("debug");
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    try {
+      expect(state.decide(ctx, { type: 0xa000, payload })).toMatchObject({
+        next: "INIT2_CAPA_META",
+      });
+      const logged = log.mock.calls.flat().join("\n");
+      expect(logged).toContain(
+        `Raw maintenance INFO body (${payload.length} B): ` +
+          "#PRDh007FF-680W\\x00#S/Nh00A**********#als#npdd001",
+      );
+      expect(logged).not.toContain("ABC1234567");
+    } finally {
+      log.mockRestore();
+      setLogLevel(previousLevel);
+    }
   });
 
   it("INIT2_CAPA_META is a decision state", () => {

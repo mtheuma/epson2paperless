@@ -450,6 +450,11 @@ twoPhaseRead(
   "INFO",
   buildPassthruPacket(buildEsci2Command("CAPA"), ESCI2_REPLY_SIZE),
   "INIT2_CAPA_META",
+  (_ctx, body) => {
+    // The FS Z reply lists keys the FS Y one doesn't, such as the
+    // administrator lock (#als) and the factory password type (#npd).
+    log.debug(`Raw maintenance INFO body (${body.length} B): ${escapeBody(redactSerial(body))}`);
+  },
 );
 twoPhaseRead(
   g,
