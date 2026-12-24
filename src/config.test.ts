@@ -502,6 +502,42 @@ describe("loadConfig", () => {
     expect(() => loadConfig()).toThrow(/PAPERLESS_TOKEN_FILE/);
   });
 
+  it("rejects a Paperless token an HTTP header can't carry, without repeating it", () => {
+    process.env.PRINTER_IP = "192.0.2.58";
+    process.env.PAPERLESS_URL = "http://paperless.lan:8000";
+    for (const bad of ["fake-secret\nsecond-line", "fake-secret\tx", "\u201cfake-secret\u201d"]) {
+      process.env.PAPERLESS_TOKEN = bad;
+      let message = "";
+      try {
+        loadConfig();
+      } catch (err) {
+        message = String(err);
+      }
+      expect(message).toContain("PAPERLESS_TOKEN");
+      expect(message).not.toContain("fake-secret");
+    }
+  });
+
+  it("rejects a PAPERLESS_TOKEN_FILE holding more than one line", () => {
+    process.env.PRINTER_IP = "192.0.2.58";
+    const tmp = mkdtempSync(path.join(os.tmpdir(), "paperless-test-"));
+    const tokenFile = path.join(tmp, "token");
+    try {
+      writeFileSync(tokenFile, "file-token\nsecond-line\n");
+      process.env.PAPERLESS_URL = "http://paperless.lan:8000";
+      process.env.PAPERLESS_TOKEN_FILE = tokenFile;
+      expect(() => loadConfig()).toThrow(/PAPERLESS_TOKEN_FILE/);
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it("trims whitespace around PAPERLESS_TOKEN", () => {
+    process.env.PRINTER_IP = "192.0.2.58";
+    process.env.PAPERLESS_TOKEN = "abc123\n";
+    expect(loadConfig().paperlessToken).toBe("abc123");
+  });
+
   it("isPaperlessEnabled returns false when URL or token is missing", () => {
     process.env.PRINTER_IP = "192.0.2.58";
 
