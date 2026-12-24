@@ -369,7 +369,7 @@ At PARA build time `makeParaSpec` combines the dialect with the runtime source a
 
 ### The generic dialect
 
-A printer whose product ID, product name and CAPA fingerprint are all unrecognised runs the generic dialect (`src/esci2/dialects/generic.ts`), built at INIT1 from its own replies. The session warns ("not recognised — untested, running the generic ESC/I-2 dialect, please report") and logs the diagnostic block at `info`. The generic dialect is:
+A printer whose product ID, product name and CAPA fingerprint are all unrecognised runs the generic dialect (`src/esci2/dialects/generic.ts`), built at INIT1 from its own replies. The session warns ("not recognised — untested, running the generic ESC/I-2 dialect, please report") and logs the diagnostic block at `info`. The block names every key the replies advertise, so a report shows which optional PARA parts the printer lists; the raw INFO, CAPA and PARA bodies are logged at `debug` only. The generic dialect is:
 
 - the capability-derived fields above (`deriveCapabilities`), plus the sources;
 - the neutral pair: the `et4950-stock` tone curve with the identity UM08 matrix, in `UG18` (or `UG10` if that's all `#GMMLIST` offers). A printer whose `#CMXLIST` lacks `UM08` is sent SoC-style (`UG10`, no `#CMX`) on the standard PARA profile, failing if `UG10` isn't listed; an `adf-crp` printer fails, since that profile always carries a matrix;

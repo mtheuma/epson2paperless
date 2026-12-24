@@ -1,4 +1,5 @@
 import { parseCapaTokens, parseInfoTokens } from "./capabilities.js";
+import { listItems } from "./derivation.js";
 
 /**
  * Thrown when a session lands on a printer no model override matches and
@@ -21,6 +22,38 @@ export class UnsupportedDialectError extends Error {
     );
     this.name = "UnsupportedDialectError";
   }
+}
+
+/**
+ * A segment's name without its value: "#COLLISTC024M008" → "COLLIST",
+ * "#ADFOVSNd000d000" → "ADFOVSN". A name ends at LIST or RANG, or before the
+ * first number (`d`, `h` or `i`, then digits). Unprintable bytes show as "?".
+ */
+function segmentName(segment: string): string {
+  const name = segment.slice(1).match(/^.*?(?:LIST|RANG|(?=[dhi]-?\d)|$)/s)?.[0] ?? "";
+  return name.replace(/[^\x20-\x7e]/g, "?").trimEnd();
+}
+
+/** An ADF flag in CAPA ("#ADFSKEW"), as opposed to a list ("#ADFRSMSLISTd300d600"). */
+const isAdfFlag = (name: string) => name.startsWith("ADF") && !/(?:LIST|RANG)$/.test(name);
+
+/**
+ * What the replies advertise, by name only, so a report shows which optional
+ * PARA parts the printer lists. The raw bodies are in the debug log.
+ */
+function advertisedKeys(infoSegments: string[], capaSegments: string[]) {
+  const names = capaSegments.map(segmentName);
+  return {
+    // Only the three-character code: INFO holds the serial number (#S/N),
+    // and the block is made for pasting into a public issue.
+    info: [...new Set(infoSegments.map((s) => s.slice(1, 4).trimEnd()))].join(", "),
+    // One segment can hold several flags ("#ADFDFL1DFL3").
+    adfFlags: names
+      .filter(isAdfFlag)
+      .flatMap((name) => listItems(name.slice(3)))
+      .join(" "),
+    capa: names.filter((name) => !isAdfFlag(name)).join(", "),
+  };
 }
 
 /**
@@ -55,6 +88,7 @@ export function buildDiagnostic(args: {
   // diagnostic should still mark it as (absent). Matters most for CCT, where
   // present-vs-absent drives PARA-variant selection.
   const orAbsent = (s: string | null) => (s && s.length > 0 ? s : "(absent)");
+  const keys = advertisedKeys(info.segments, capa.segments);
   return [
     `CAPA fingerprint:  ${args.fingerprint}`,
     `PRD:               ${info.prdName ?? `PID ${info.prdPid ?? "(absent)"}`}`,
@@ -71,5 +105,8 @@ export function buildDiagnostic(args: {
     `CCT list:          ${orAbsent(capa.cctList)}`,
     `INFO segments:     ${info.segments.length}`,
     `CAPA segments:     ${capa.segments.length}`,
+    `INFO keys:         ${orAbsent(keys.info)}`,
+    `CAPA ADF flags:    ${orAbsent(keys.adfFlags)}`,
+    `CAPA keys:         ${orAbsent(keys.capa)}`,
   ].join("\n");
 }
