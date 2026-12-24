@@ -61,7 +61,7 @@ describe("deriveCapabilities — rules", () => {
       adfDuplex: true,
       optionalSegments: { qit: true, cct: false },
       paraProfile: "adf-crp",
-      adfCrpSegments: { dfl1: false, crp: false },
+      adfCrpSegments: { skew: false, dfl1: false, crp: false, dfa: false, lam: false },
       sourceDetection: "fixed-adf",
       duplexBackRotated: true,
     });
@@ -79,6 +79,39 @@ describe("deriveCapabilities — rules", () => {
       expect.objectContaining({ dfl1: false, crp: false }),
     );
     expect(derive(NO_INFO, ascii("#ADFDFL3"))).toEqual(expect.objectContaining({ dfl1: false }));
+  });
+
+  it("SKEW is sent only when CAPA lists it for the ADF", () => {
+    expect(derive(NO_INFO, ascii("#ADFCRP #ADFSKEW")).skew).toBe(true);
+    expect(derive(NO_INFO, ascii("#ADFCRP #ADFOVSN")).skew).toBe(false);
+  });
+
+  it("#LAMOFF is sent only when CAPA's #LAMLIST carries OFF", () => {
+    expect(derive(NO_INFO, ascii("#LAMLISTON  OFF ")).lam).toBe(true);
+    expect(derive(NO_INFO, ascii("#LAMLISTON  ")).lam).toBe(false);
+    expect(derive(NO_INFO, ascii("#LAMLIST")).lam).toBe(false);
+    expect(derive(NO_INFO, ascii("#CRPRANGi-000020d020")).lam).toBe(false);
+  });
+
+  it("#DFA is sent only when INFO carries #DFM, whatever CAPA lists", () => {
+    expect(derive(ascii("#AFM#DFMd100#EXI"), NO_CAPA).dfa).toBe(true);
+    // #ADFLDF is a CAPA flag that looks related, but it isn't the gate.
+    expect(derive(ascii("#AFM#EXI"), ascii("#ADFLDF #DFMd100")).dfa).toBe(false);
+  });
+
+  it("the FF-680W and DS-575W list every gate, so their PARA keeps every segment", () => {
+    const crp = REPLAY_FIXTURES.filter((f) => ["FF-680W", "DS-575W"].includes(f.model));
+    expect(crp.length).toBeGreaterThan(0);
+    for (const { path } of crp) {
+      const { info, capa } = readInit1Bodies(path);
+      expect(capabilityFields(derive(info, capa)).adfCrpSegments, path).toEqual({
+        skew: true,
+        dfl1: true,
+        crp: true,
+        dfa: true,
+        lam: true,
+      });
+    }
   });
 });
 

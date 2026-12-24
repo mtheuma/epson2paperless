@@ -71,6 +71,8 @@ export interface CapaTokens {
    * so a new printer's report tells us which PARA variant to send.
    */
   cctList: string | null;
+  /** Raw text after `#LAMLIST` prefix, e.g. "ON  OFF". Null if absent. */
+  lamList: string | null;
   /** True if the CAPA body contains a `#ADFDPLX` segment. */
   adfDuplex: boolean;
   /** True if the CAPA body contains a `#ADFCRP` segment (the ADF can crop). */
@@ -169,6 +171,7 @@ export function parseCapaTokens(body: Buffer): CapaTokens {
     qitList: textAfterPrefix(segments, "#QITLIST"),
     fmtList: textAfterPrefix(segments, "#FMTLIST"),
     cctList: textAfterPrefix(segments, "#CCTLIST"),
+    lamList: textAfterPrefix(segments, "#LAMLIST"),
     adfDuplex: segments.some((s) => s.startsWith("#ADFDPLX")),
     adfCrop: segments.some((s) => s.startsWith("#ADFCRP")),
     rsmList: parseNumericList(textAfterPrefix(segments, "#RSMLIST")),

@@ -3,7 +3,13 @@
 // The model overrides: per-model records holding only what a printer's own
 // INFO and CAPA replies can't tell us. Where each value came from is in its
 // provenance; the comments here are for genuine quirks.
-import type { GammaClassName, CmxClassName, Extents, ParaProfile } from "../para-composer.js";
+import type {
+  AdfCrpSegments,
+  GammaClassName,
+  CmxClassName,
+  Extents,
+  ParaProfile,
+} from "../para-composer.js";
 import type { ToneCurveName } from "../../postprocess/tone-curves.js";
 import type { SourceGeometry } from "../scan-window.js";
 
@@ -165,12 +171,12 @@ export interface CapabilityFields {
   /** PARA layout: "adf-crp" for the crop-mode ADF-only scanners, else "standard". */
   paraProfile: ParaProfile;
   /**
-   * Whether an adf-crp PARA carries the `DFL1` flag in its `#ADFCRP` prefix
-   * and the `#CRPi0000000` segment: each only when CAPA lists it. The
-   * ES-C320W lists neither and answers a PARA with either one `#parFAIL`
-   * (issue #212). Unused by the standard profile.
+   * Which optional parts an adf-crp PARA carries: each only when the
+   * printer's INFO or CAPA lists it. The ES-C320W lists neither `DFL1` nor a
+   * `#CRP` range, and answers a PARA with either one `#parFAIL` (issue #212).
+   * Unused by the standard profile.
    */
-  adfCrpSegments: { dfl1: boolean; crp: boolean };
+  adfCrpSegments: AdfCrpSegments;
   /** How the session learns its source. */
   sourceDetection: SourceDetection;
   /**
@@ -484,10 +490,11 @@ export const MODEL_OVERRIDES: readonly ModelOverride[] = [
     },
   },
   // The #ADFCRP flag bytes (SKEW/DFL1/DPLX) are scan options chosen in Epson's
-  // GUI, which this service does not model: the composer pins the FF-680W's
-  // (SKEW+[DPLX]+DFL1). The colour capture sends exactly that; the greyscale
-  // captures used other GUI orderings, so they replay functionally with only
-  // the greyscale gamma and CMX pinned. The window is 8.5" x 15.5" at 200 DPI.
+  // GUI. This service offers no setting for SKEW and DFL1: it sends both, in
+  // the FF-680W's order (SKEW+[DPLX]+DFL1), as CAPA lists both. The colour
+  // capture sends exactly that; the greyscale captures used other GUI
+  // orderings, so they replay functionally with only the greyscale gamma and
+  // CMX pinned. The window is 8.5" x 15.5" at 200 DPI.
   {
     pids: [],
     names: ["DS-575W"],

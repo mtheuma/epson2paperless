@@ -8,6 +8,7 @@ import {
   type ParaSpec,
 } from "./para-composer.js";
 import { GAMMA_CLASSES } from "./data/gamma-classes.js";
+import { parseParaSegments } from "./test-support/para-parse.js";
 
 // A reusable baseline spec — ET-4950 flatbed JPG params. Tests override fields
 // individually to isolate axes.
@@ -277,6 +278,33 @@ describe("composePara — adf-crp profile (FF-680W)", () => {
     const body = composePara(ff680wSpec({ source: "adf-duplex" }));
     expect(body.length).toBe(1000);
     expect(body.indexOf(Buffer.from("#RSMi0000200", "ascii"))).toBeGreaterThan(0);
+  });
+
+  const ALL_SEGMENTS = { skew: true, dfl1: true, crp: true, dfa: true, lam: true };
+
+  it("unset adfCrpSegments sends every segment", () => {
+    expect(composePara(ff680wSpec({ adfCrpSegments: ALL_SEGMENTS }))).toEqual(
+      composePara(ff680wSpec()),
+    );
+  });
+
+  // Each flag drops exactly its own bytes: putting them back where they were
+  // gives the full body, and what is left still parses.
+  it.each([
+    ["skew", "SKEW"],
+    ["dfl1", "DFL1"],
+    ["crp", "#CRPi0000000"],
+    ["dfa", "#DFAi0000000i0001550"],
+    ["lam", "#LAMOFF "],
+  ] as const)("%s: false drops only %s", (flag, token) => {
+    const full = composePara(ff680wSpec({ adfCrpSegments: ALL_SEGMENTS }));
+    const without = composePara(ff680wSpec({ adfCrpSegments: { ...ALL_SEGMENTS, [flag]: false } }));
+    const at = full.indexOf(token, 0, "latin1");
+    expect(at).toBeGreaterThan(0);
+    expect(without).toEqual(
+      Buffer.concat([full.subarray(0, at), full.subarray(at + token.length)]),
+    );
+    expect(() => parseParaSegments(without)).not.toThrow();
   });
 });
 

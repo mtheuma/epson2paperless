@@ -46,12 +46,12 @@ Only the 268-byte greyscale `#GMTMONO` LUT is novel (transcribed verbatim as the
 all three directly in the replay test (gamma/CMX segment equality), independent of
 the PARA-flags question below.
 
-## The `#ADFCRP` flags field — GUI-driven, pinned to the FF-680W canonical
+## The `#ADFCRP` flags field — scan options, sent only when CAPA lists them
 
 The bytes between `#ADFCRP ` and `#RSM` encode **scan options chosen in Epson's
-GUI** that epson2paperless does not model: `SKEW` (skew correction), `DFL1`
-(double-feed detection), `DPLX` (duplex). The field is variable and its order is
-not stable for the same logical settings, as EliSauder's five captures show:
+GUI**: `SKEW` (skew correction), `DFL1` (double-feed detection), `DPLX` (duplex).
+The field is variable and its order is not stable for the same logical settings,
+as EliSauder's five captures show:
 
 | Capture               | GUI settings              | `#ADFCRP` flags |
 | --------------------- | ------------------------- | --------------- |
@@ -61,10 +61,17 @@ not stable for the same logical settings, as EliSauder's five captures show:
 | colour 1200 simplex   | page-skew, double-feed    | `SKEWDFL1`      |
 | grey 600 duplex       | _(committed fixture)_     | `DPLXSKEW`      |
 
-Because the printer tolerates an empty field and no capture is authoritative for a
-button-initiated scan, the composer pins the **FF-680W canonical** —
-`SKEW` + `[DPLX]` + `DFL1` — which is validated on sibling hardware. Consequences
-for the replay test:
+Two things decide what epson2paperless sends:
+
+- **The option.** `DPLX` follows the scan's sides. `SKEW` and `DFL1` have no
+  setting of their own, so the service always asks for both.
+- **The printer.** Each flag goes out only when CAPA lists it (`#ADFSKEW`,
+  `#ADFDFL1`, `#ADFDPLX`). The empty field above shows that this printer accepts a
+  missing flag; an unlisted one can fail the whole PARA.
+
+The DS-575W's CAPA lists all three, so its field is the **FF-680W canonical** —
+`SKEW` + `[DPLX]` + `DFL1`, in that order, which is validated on sibling hardware.
+Consequences for the replay test:
 
 - The **colour oracle** (`SKEWDFL1`) matches the canonical exactly, so it carries
   a **strict full-PARA byte-equivalence** assertion.
