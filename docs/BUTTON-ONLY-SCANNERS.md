@@ -1,6 +1,6 @@
 # Button-only scanners
 
-The **FF-680W** and **DS-575W** have no panel to pick a destination from — just a Start button. Before that button can reach `epson2paperless`, the scanner has to be paired with it over SNMP.
+The **FF-680W**, **DS-575W** and **ES-C320W** have no panel to pick a destination from — just a Start button. Before that button can reach `epson2paperless`, the scanner has to be paired with it, over SNMP or with [Epson's software](#if-the-scanner-refuses-the-new-name).
 
 ## Why pairing is needed
 
@@ -28,6 +28,13 @@ snmpset -v1 -c epson <printer-ip> \
 
 For example, with `SCAN_DEST_NAME=Paperless`, set the SNMP value to `Paperless` too. To undo, `snmpset` the original value back (or an empty string if it started empty).
 
+## If the scanner refuses the new name
+
+Some scanners reject the `snmpset` with an error such as `noAccess` or `noSuchName`. This has been reported on the ES-C320W and on an FF-680W with firmware 18.62. Pair the scanner with Epson's software instead:
+
+1. On a computer, use Epson's scanning software to connect the scanner's Start button to that computer.
+2. Set `SCAN_DEST_NAME` to the destination name the scanner now stores, which is usually the computer's name, and restart `epson2paperless`.
+
 ## Scan settings
 
-With no panel to read a choice from, output format and sides come from the environment instead: `SCAN_FORMAT` and `SCAN_SIDES` in the [Configure](../README.md#configure) table. Both models are ADF-only.
+With no panel to read a choice from, output format and sides come from the environment instead: `SCAN_FORMAT` and `SCAN_SIDES` in the [Configure](../README.md#configure) table. All three models are ADF-only.
