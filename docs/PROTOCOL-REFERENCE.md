@@ -637,7 +637,7 @@ The temp directory is removed in a `finally` block whatever the outcome.
 
 ### Page density
 
-A legacy ESC/I page is encoded on the host from raw RGB, so its JPEG would carry no density of its own, and a JPEG with no density reads as 72 DPI. That means the wrong physical size in viewers, a `document` re-encode that inherits and rewrites the 72, and a PDF page box four times too large once `composePdfFromJpegs` sizes pages from the density (issue #221). `encodeRawGbrToJpeg` therefore stamps the wire resolution into the JFIF header at encode (a lossless header patch), and every later pass inherits it; a host-side downsample stamps its own target. ESC/I-2 pages need no stamp, because every captured model writes its own JFIF density: 300 DPI on the ET-4950 family, 200/300 on the FF-680W, 400/600 on the DS-575W.
+A legacy ESC/I page is encoded on the host from raw RGB, so its JPEG would carry no density of its own, and a JPEG with no density reads as 72 DPI. That means the wrong physical size in viewers, a `document` re-encode that inherits and rewrites the 72, and a PDF page box four times too large once `composePdfFromJpegs` sizes pages from the density (issue #221). `encodeRawRgbToJpeg` therefore stamps the wire resolution into the JFIF header at encode (a lossless header patch), and every later pass inherits it; a host-side downsample stamps its own target. ESC/I-2 pages need no stamp, because every captured model writes its own JFIF density: 300 DPI on the ET-4950 family, 200/300 on the FF-680W, 400/600 on the DS-575W.
 
 ## References
 
