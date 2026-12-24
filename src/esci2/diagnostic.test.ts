@@ -169,6 +169,17 @@ describe("buildDiagnostic", () => {
       expect(block).not.toMatch(/ABC1234567|ZZ987/);
     });
 
+    it("skips the serial field by its length, so a # inside it starts no key", () => {
+      // 16 bytes, as the FF-680W sends: ten characters, then binary.
+      const info = "#DSZi0001536#S/Nh010ABC123#XYZ\x00\x00\x02#\x01\x00#AFM#DFMd100";
+      expect(lineOf("INFO keys", { info })).toBe("DSZ, S/N, AFM, DFM");
+      expect(lineOf("INFO segments", { info })).toBe("4");
+    });
+
+    it("shows unprintable bytes in an INFO key as ?", () => {
+      expect(lineOf("INFO keys", { info: "#A\x01\x02#EXI" })).toBe("A??, EXI");
+    });
+
     it("marks an empty set as (absent)", () => {
       expect(lineOf("INFO keys", {})).toBe("(absent)");
       expect(lineOf("CAPA ADF flags", { capa: "#GMMLISTUG10" })).toBe("(absent)");

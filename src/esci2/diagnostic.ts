@@ -1,5 +1,6 @@
 import { parseCapaTokens, parseInfoTokens } from "./capabilities.js";
 import { listItems } from "./derivation.js";
+import { redactSerial } from "./segments.js";
 
 /**
  * Thrown when a session lands on a printer no model override matches and
@@ -24,14 +25,17 @@ export class UnsupportedDialectError extends Error {
   }
 }
 
+/** A key as one log-safe string: unprintable bytes show as "?". */
+const printable = (key: string) => key.replace(/[^\x20-\x7e]/g, "?").trimEnd();
+
 /**
  * A segment's name without its value: "#COLLISTC024M008" → "COLLIST",
  * "#ADFOVSNd000d000" → "ADFOVSN". A name ends at LIST or RANG, or before the
- * first number (`d`, `h` or `i`, then digits). Unprintable bytes show as "?".
+ * first number (`d`, `h` or `i`, then digits).
  */
 function segmentName(segment: string): string {
   const name = segment.slice(1).match(/^.*?(?:LIST|RANG|(?=[dhi]-?\d)|$)/s)?.[0] ?? "";
-  return name.replace(/[^\x20-\x7e]/g, "?").trimEnd();
+  return printable(name);
 }
 
 /** An ADF flag in CAPA ("#ADFSKEW"), as opposed to a list ("#ADFRSMSLISTd300d600"). */
@@ -46,7 +50,7 @@ function advertisedKeys(infoSegments: string[], capaSegments: string[]) {
   return {
     // Only the three-character code: INFO holds the serial number (#S/N),
     // and the block is made for pasting into a public issue.
-    info: [...new Set(infoSegments.map((s) => s.slice(1, 4).trimEnd()))].join(", "),
+    info: [...new Set(infoSegments.map((s) => printable(s.slice(1, 4))))].join(", "),
     // One segment can hold several flags ("#ADFDFL1DFL3").
     adfFlags: names
       .filter(isAdfFlag)
@@ -72,7 +76,9 @@ export function buildDiagnostic(args: {
   transport: "tls" | "plain";
   fingerprint: string;
 }): string {
-  const info = parseInfoTokens(args.infoBody);
+  // The serial field can hold any byte, a "#" included, which would split it
+  // into false segments and show part of it as a key.
+  const info = parseInfoTokens(redactSerial(args.infoBody));
   const capa = parseCapaTokens(args.capaBody);
   const transportLabel = args.transport === "tls" ? "TLS" : "plain TCP";
   // Source caps derived from segment presence:
