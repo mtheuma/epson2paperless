@@ -35,6 +35,13 @@ Some scanners reject the `snmpset` with an error such as `noAccess` or `noSuchNa
 1. On a computer, use Epson's scanning software to connect the scanner's Start button to that computer.
 2. Set `SCAN_DEST_NAME` to the destination name the scanner now stores, which is usually the computer's name, and restart `epson2paperless`.
 
+## If Start reaches the service but nothing scans
+
+The log shows `Received PushScan request` when you press Start, but no `Scan requested` line and no error follows. This was reported on an FF-680W with firmware 18.61 ([issue #260](https://github.com/mtheuma/epson2paperless/issues/260)). Start worked after both of these steps, though we don't know which one fixed it:
+
+1. Update the scanner's firmware with Epson Software Updater on Windows. The Mac version didn't offer the update (18.62).
+2. Pair the scanner again with Epson's Windows software, then set `SCAN_DEST_NAME` to the name it now stores and restart `epson2paperless`.
+
 ## Scan settings
 
 With no panel to read a choice from, output format and sides come from the environment instead: `SCAN_FORMAT` and `SCAN_SIDES` in the [Configure](../README.md#configure) table. All three models are ADF-only.
