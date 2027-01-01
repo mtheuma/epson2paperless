@@ -547,16 +547,20 @@ export const MODEL_OVERRIDES: readonly ModelOverride[] = [
   // The ET-2810 never triggers a scan itself: its button combo is a USB-host
   // scan and it lists no network destination, so it is host-trigger only.
   //
+  // The ET-2870 shares this CAPA fingerprint over TLS. Its panel's computer list
+  // shows only "USB connection", even with Epson's own software running on the
+  // network (issue #291), so it is host-trigger only too.
+  //
   // The XP-3200 (announced PID 11AF) shares this CAPA fingerprint but presents
   // over TLS. Its panel lists the destination, yet starting a scan fails at
   // once with "Invalid" and sends the host nothing (no push-scan connection,
   // no unicast probe): the printer rejects it before contacting us, so it is
   // host-trigger only too.
   {
-    pids: ["118A", "11AF"],
+    pids: ["118A", "11C9", "11AF"],
     names: [],
     capaFingerprints: ["708704b6abb184cede037fcd9893ea81f69651fde28780cde0162dfa33a33f6e"],
-    displayName: "ET-2810 / XP-3200 (ESC/I-2)",
+    displayName: "ET-2810 / ET-2870 / XP-3200 (ESC/I-2)",
     initPollIterations: 3,
     fbExtents: { x0: 0, y0: 0, w: 2481, h: 3506 },
     adfExtents: null,
@@ -566,7 +570,10 @@ export const MODEL_OVERRIDES: readonly ModelOverride[] = [
     verifiedWireDpis: [300], // the reporter's hardware (#132)
     provenance: {
       models: ["ET-2810"],
-      siblings: { "XP-3200": [{ kind: "reporter-scan", link: { pr: 149 } }] },
+      siblings: {
+        "ET-2870": [{ kind: "reporter-report", link: { issue: 291 } }],
+        "XP-3200": [{ kind: "reporter-scan", link: { pr: 149 } }],
+      },
       colour: [
         { kind: "inherited:ET-4800", link: { pr: 133 }, vouchesFor: "c879eb3a1bbb0021" },
         { kind: "reporter-scan", link: { issue: 132 }, vouchesFor: "c879eb3a1bbb0021" },

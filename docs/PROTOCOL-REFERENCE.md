@@ -73,11 +73,11 @@ Job control follows the request, not the model: v1 and v2 requests get none, exc
 
 | Variant       | Transport    | Command set          | Hardware (examples)                         |
 | ------------- | ------------ | -------------------- | ------------------------------------------- |
-| `esci2`       | TLS over TCP | ESC/I-2 over IS      | ET-4950 family, ET-2950, XP-3200            |
+| `esci2`       | TLS over TCP | ESC/I-2 over IS      | ET-4950 family, ET-2950, ET-2870, XP-3200   |
 | `esci2-plain` | Plain TCP    | ESC/I-2 over IS      | ET-2750, XP-7100, ET-4800, FF-680W, DS-575W |
 | `esci`        | Plain TCP    | Legacy ESC/I over IS | WF-3620 family, XP-620, ET-2550             |
 
-Each variant is named by the `PRINTER_PROTOCOL` value that forces it. The variant is decided per scan session by the transport, not by the dialect: ESC/I-2 model overrides are keyed by model identity, and some are transport-agnostic. The ET-8500 has been reported over both TLS and plain TCP, and the ET-2810 (plain TCP) and XP-3200 (TLS) share one CAPA fingerprint and one model override.
+Each variant is named by the `PRINTER_PROTOCOL` value that forces it. The variant is decided per scan session by the transport, not by the dialect: ESC/I-2 model overrides are keyed by model identity, and some are transport-agnostic. The ET-8500 has been reported over both TLS and plain TCP, and the ET-2810 (plain TCP), ET-2870 (TLS) and XP-3200 (TLS) share one CAPA fingerprint and one model override.
 
 ### Protocol probe (two steps)
 
@@ -284,7 +284,7 @@ Lowercase `#err` is the header token. Uppercase `#ERR` tokens are status errors 
 The panel has no source selector and the push-scan request doesn't name one, so the printer detects its own source with the ADF paper sensor and reports it. How the session reads it depends on the sources INFO advertises (`sourceDetection`, derived for every session):
 
 - **Both a flatbed and an ADF** (`pre-para-status`; among recorded models the ET-4950 family, XP-7100, ET-4800, ET-15000 and WF-3835): the reply's content decides. `#ERRADF PE` ("ADF paper empty") → flatbed. Anything else, no error or any other ADF code (which reads as a document in the feeder), → ADF. A loaded feeder wins over a document on the glass, and its reply carries no error, so to scan the flatbed the user must clear the ADF. On every recorded session the flatbed reply is the 12-byte `#ERRADF PE  ` (`STATx000000C`) and the ADF reply is a zero-length `STATx0000000`, so content and declared length agree on the fixtures. A non-zero declared length must be drained with a pure-read before the next command, or the IS framing desyncs.
-- **One source** (`fixed-flatbed` / `fixed-adf`): `ctx.source` is pinned at INIT1 and the reply never changes it. The ET-2750 depends on this: with no ADF, its status reply is header and filler only, which a content read would take for ADF. The other flatbed-only models (ET-2950, ET-2810 / XP-3200, ET-8500, ET-7700) take the same path, and the ADF-only FF-680W and DS-575W are `fixed-adf`.
+- **One source** (`fixed-flatbed` / `fixed-adf`): `ctx.source` is pinned at INIT1 and the reply never changes it. The ET-2750 depends on this: with no ADF, its status reply is header and filler only, which a content read would take for ADF. The other flatbed-only models (ET-2950, ET-2810 / ET-2870 / XP-3200, ET-8500, ET-7700) take the same path, and the ADF-only FF-680W and DS-575W are `fixed-adf`.
 
 `ctx.source` governs the PARA body, the IMG loop's end condition and POSTSCAN. On every replay fixture the first status and the status before PARA give the same source. Only the DS-575W duplex capture differs between them (its first statuses report `ADF PE`, which clears by the status before PARA), and that printer is ADF-only.
 
@@ -434,14 +434,14 @@ PARA length depends on the dialect and the source, not on DPI: `#RSM`, `#RSS` an
 | ET-15000                    | plain TCP | 936 B   | 944 B               | —                    |
 | FF-680W                     | plain TCP | —       | 996 B               | 1000 B               |
 | DS-575W                     | plain TCP | —       | 996 B (grey: 460 B) | 1000 B (grey: 464 B) |
-| ET-2810 / XP-3200           | either†   | 936 B   | —                   | —                    |
+| ET-2810 / ET-2870 / XP-3200 | either†   | 936 B   | —                   | —                    |
 | ET-8500                     | either†   | 944 B   | —                   | —                    |
 | ET-7700                     | plain TCP | 944 B   | —                   | —                    |
 | WF-3835                     | plain TCP | 944 B   | 952 B               | —                    |
 
-† Keyed by model identity, not transport: the ET-2810 presents over plain TCP and its fingerprint-sharing XP-3200 sibling over TLS, and the ET-8500 has been reported over both.
+† Keyed by model identity, not transport: the ET-2810 presents over plain TCP and its fingerprint-sharing ET-2870 and XP-3200 siblings over TLS, and the ET-8500 has been reported over both.
 
-A dash is hardware without that source or sides. The ET-2950, ET-2750, ET-2810 / XP-3200, ET-8500 and ET-7700 are flatbed-only. The ET-4800 and WF-3835 are flatbed + ADF simplex: the ET-4800's composer can emit a 948 B `#ADFDPLX` body, but its panel never requests duplex, and the WF-3835's CAPA reports `duplex: N`. The ET-15000 reuses the ET-4800's class data and PARA shape.
+A dash is hardware without that source or sides. The ET-2950, ET-2750, ET-2810 / ET-2870 / XP-3200, ET-8500 and ET-7700 are flatbed-only. The ET-4800 and WF-3835 are flatbed + ADF simplex: the ET-4800's composer can emit a 948 B `#ADFDPLX` body, but its panel never requests duplex, and the WF-3835's CAPA reports `duplex: N`. The ET-15000 reuses the ET-4800's class data and PARA shape.
 
 ## Scan resolution and JPEG quality
 

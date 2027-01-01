@@ -30,7 +30,6 @@ const UNPLACED: Readonly<Record<string, readonly Evidence[]>> = {
   "WF-2845": [{ kind: "reporter-report", link: { issue: 178 } }],
   "ET-3700": [{ kind: "reporter-report", link: { issue: 228 } }],
   "WF-2950": [{ kind: "reporter-report", link: { issue: 258 } }],
-  "ET-2870": [{ kind: "reporter-report", link: { issue: 291 } }],
   "DS-780N": [{ kind: "reporter-scan", link: { issue: 292 } }],
 };
 
@@ -120,8 +119,13 @@ describe("provenance", () => {
         Object.keys(o.provenance.siblings ?? {}).map((m) => [m, o.provenance.models[0]]),
       ),
     );
-    expect(siblings).toEqual({ "ET-3950": "ET-4950", "XP-4100": "ET-2750", "XP-3200": "ET-2810" });
-    expect(Object.keys(UNPLACED)).toEqual(["WF-2845", "ET-3700", "WF-2950", "ET-2870", "DS-780N"]);
+    expect(siblings).toEqual({
+      "ET-3950": "ET-4950",
+      "XP-4100": "ET-2750",
+      "ET-2870": "ET-2810",
+      "XP-3200": "ET-2810",
+    });
+    expect(Object.keys(UNPLACED)).toEqual(["WF-2845", "ET-3700", "WF-2950", "DS-780N"]);
   });
 
   describe("colour", () => {
@@ -278,13 +282,16 @@ describe("provenance", () => {
             ...o.provenance.window,
             { kind: "provisional", link: { fixture: XP7100_CAPTURE } },
           ],
-          siblings: { "XP-3200": [{ kind: "provisional", link: { fixture: XP7100_CAPTURE } }] },
+          siblings: {
+            ...o.provenance.siblings,
+            "XP-3200": [{ kind: "provisional", link: { fixture: XP7100_CAPTURE } }],
+          },
         },
       }));
       expect(provenanceProblems(README, misplaced, UNPLACED)).toEqual([
-        "XP-3200: shares the ET-2810 / XP-3200 (ESC/I-2) override but has no report of its own",
-        "ET-2810 / XP-3200 (ESC/I-2): window carries provisional evidence, which is for colour only",
-        "ET-2810 / XP-3200 (ESC/I-2): XP-3200 carries provisional evidence, which is for colour only",
+        "XP-3200: shares the ET-2810 / ET-2870 / XP-3200 (ESC/I-2) override but has no report of its own",
+        "ET-2810 / ET-2870 / XP-3200 (ESC/I-2): window carries provisional evidence, which is for colour only",
+        "ET-2810 / ET-2870 / XP-3200 (ESC/I-2): XP-3200 carries provisional evidence, which is for colour only",
       ]);
     });
 
@@ -346,7 +353,6 @@ describe("provenance", () => {
     it("fails for a ✅ model no override serves", () => {
       expect(provenanceProblems(README, MODEL_OVERRIDES, {})).toEqual([
         "DS-780N: ✅ in the README, but no model override serves it",
-        "ET-2870: ✅ in the README, but no model override serves it",
         "ET-3700: ✅ in the README, but no model override serves it",
         "WF-2845: ✅ in the README, but no model override serves it",
         "WF-2950: ✅ in the README, but no model override serves it",
@@ -390,8 +396,8 @@ describe("provenance", () => {
         },
       }));
       expect(provenanceProblems(README, inheritedOnly, UNPLACED)).toEqual([
-        "ET-2810 / XP-3200 (ESC/I-2): its window evidence is inherited only",
-        "ET-2810 / XP-3200 (ESC/I-2): its pollCount evidence is inherited only",
+        "ET-2810 / ET-2870 / XP-3200 (ESC/I-2): its window evidence is inherited only",
+        "ET-2810 / ET-2870 / XP-3200 (ESC/I-2): its pollCount evidence is inherited only",
       ]);
     });
 

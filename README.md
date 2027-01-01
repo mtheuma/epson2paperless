@@ -20,33 +20,33 @@ What you get:
 
 ## Compatible printers
 
-| Model                 | Status               | Notes                                                                                                                                                       |
-| --------------------- | -------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **DS-575W**           | 🟡&nbsp;Experimental | Requires [pairing](docs/BUTTON-ONLY-SCANNERS.md); ADF-only; only duplex colour PDF @ 200 DPI hardware-verified                                              |
-| **DS-780N**           | ✅&nbsp;Verified     | ADF-only; the panel sends no format or sides, so set `SCAN_FORMAT` / `SCAN_SIDES` ([#292](https://github.com/mtheuma/epson2paperless/issues/292))           |
-| **ES-C320W**          | 🟡&nbsp;Experimental | Requires [pairing](docs/BUTTON-ONLY-SCANNERS.md); ADF-only; only PDF hardware-verified                                                                      |
-| **ET-2550**           | ✅&nbsp;Verified     | Flatbed-only hardware                                                                                                                                       |
-| **ET-2750**           | ✅&nbsp;Verified     | Flatbed-only hardware; ESC/I-2 over plain TCP, no TLS                                                                                                       |
-| **ET-2810**           | ✅&nbsp;Verified     | Flatbed-only hardware; no panel trigger — needs `scan:now`                                                                                                  |
-| **ET-2870**           | ✅&nbsp;Verified     | Flatbed-only hardware; panel doesn't list the destination, so use `scan:now` or the webhook ([#291](https://github.com/mtheuma/epson2paperless/issues/291)) |
-| **ET-2950**           | 🟡&nbsp;Experimental | Flatbed-only hardware; inferred dialect, no reporter retest yet ([#92](https://github.com/mtheuma/epson2paperless/issues/92))                               |
-| **ET-3700**           | ✅&nbsp;Verified     | Flatbed-only hardware; ESC/I-2 over plain TCP, no TLS                                                                                                       |
-| **ET-3950**           | ✅&nbsp;Verified     |                                                                                                                                                             |
-| **ET-4800**           | ✅&nbsp;Verified     | ADF simplex; ESC/I-2 over plain TCP, no TLS                                                                                                                 |
-| **ET-4950 / ET-4956** | ✅&nbsp;Verified     |                                                                                                                                                             |
-| **ET-7700**           | ✅&nbsp;Verified     | Flatbed-only hardware; colours not yet confirmed on hardware                                                                                                |
-| **ET-8500**           | ✅&nbsp;Verified     | Flatbed-only hardware; colours not yet confirmed on hardware                                                                                                |
-| **ET-15000**          | 🟡&nbsp;Experimental | Flatbed verified; ADF simplex untested                                                                                                                      |
-| **FF-680W**           | ✅&nbsp;Verified     | Requires [pairing](docs/BUTTON-ONLY-SCANNERS.md); ADF-only                                                                                                  |
-| **WF-2845**           | ✅&nbsp;Verified     | ADF simplex ([#178](https://github.com/mtheuma/epson2paperless/issues/178))                                                                                 |
-| **WF-2950**           | ✅&nbsp;Verified     | ADF simplex ([#258](https://github.com/mtheuma/epson2paperless/issues/258))                                                                                 |
-| **WF-3620**           | ✅&nbsp;Verified     | Plain TCP scanner, no TLS pinning                                                                                                                           |
-| **WF-3835**           | 🟡&nbsp;Experimental | ADF simplex; inferred dialect, no reporter retest yet ([#174](https://github.com/mtheuma/epson2paperless/issues/174))                                       |
-| **XP-620**            | ✅&nbsp;Verified     | Flatbed-only hardware                                                                                                                                       |
-| **XP-3200**           | ✅&nbsp;Verified     | Flatbed-only hardware; shares the ET-2810 dialect over TLS; panel lists the destination but errors "Invalid" — use `scan:now`                               |
-| **XP-4100**           | ✅&nbsp;Verified     | Flatbed-only hardware; shares the ET-2750 dialect ([#139](https://github.com/mtheuma/epson2paperless/issues/139))                                           |
-| **XP-7100**           | ✅&nbsp;Verified     |                                                                                                                                                             |
-| Other Epson models    | 🧪&nbsp;Untested     | Try it; the log says whether it uses the generic dialect. Older ESC/I models try the WF-3620 settings                                                       |
+| Model                 | Status               | Notes                                                                                                                                             |
+| --------------------- | -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **DS-575W**           | 🟡&nbsp;Experimental | Requires [pairing](docs/BUTTON-ONLY-SCANNERS.md); ADF-only; only duplex colour PDF @ 200 DPI hardware-verified                                    |
+| **DS-780N**           | ✅&nbsp;Verified     | ADF-only; the panel sends no format or sides, so set `SCAN_FORMAT` / `SCAN_SIDES` ([#292](https://github.com/mtheuma/epson2paperless/issues/292)) |
+| **ES-C320W**          | 🟡&nbsp;Experimental | Requires [pairing](docs/BUTTON-ONLY-SCANNERS.md); ADF-only; only PDF hardware-verified                                                            |
+| **ET-2550**           | ✅&nbsp;Verified     | Flatbed-only hardware                                                                                                                             |
+| **ET-2750**           | ✅&nbsp;Verified     | Flatbed-only hardware; ESC/I-2 over plain TCP, no TLS                                                                                             |
+| **ET-2810**           | ✅&nbsp;Verified     | Flatbed-only hardware; no panel trigger — needs `scan:now`                                                                                        |
+| **ET-2870**           | ✅&nbsp;Verified     | Flatbed-only hardware; shares the ET-2810 dialect over TLS; no network panel trigger, so use `scan:now` or the webhook                            |
+| **ET-2950**           | 🟡&nbsp;Experimental | Flatbed-only hardware; inferred dialect, no reporter retest yet ([#92](https://github.com/mtheuma/epson2paperless/issues/92))                     |
+| **ET-3700**           | ✅&nbsp;Verified     | Flatbed-only hardware; ESC/I-2 over plain TCP, no TLS                                                                                             |
+| **ET-3950**           | ✅&nbsp;Verified     |                                                                                                                                                   |
+| **ET-4800**           | ✅&nbsp;Verified     | ADF simplex; ESC/I-2 over plain TCP, no TLS                                                                                                       |
+| **ET-4950 / ET-4956** | ✅&nbsp;Verified     |                                                                                                                                                   |
+| **ET-7700**           | ✅&nbsp;Verified     | Flatbed-only hardware; colours not yet confirmed on hardware                                                                                      |
+| **ET-8500**           | ✅&nbsp;Verified     | Flatbed-only hardware; colours not yet confirmed on hardware                                                                                      |
+| **ET-15000**          | 🟡&nbsp;Experimental | Flatbed verified; ADF simplex untested                                                                                                            |
+| **FF-680W**           | ✅&nbsp;Verified     | Requires [pairing](docs/BUTTON-ONLY-SCANNERS.md); ADF-only                                                                                        |
+| **WF-2845**           | ✅&nbsp;Verified     | ADF simplex ([#178](https://github.com/mtheuma/epson2paperless/issues/178))                                                                       |
+| **WF-2950**           | ✅&nbsp;Verified     | ADF simplex ([#258](https://github.com/mtheuma/epson2paperless/issues/258))                                                                       |
+| **WF-3620**           | ✅&nbsp;Verified     | Plain TCP scanner, no TLS pinning                                                                                                                 |
+| **WF-3835**           | 🟡&nbsp;Experimental | ADF simplex; inferred dialect, no reporter retest yet ([#174](https://github.com/mtheuma/epson2paperless/issues/174))                             |
+| **XP-620**            | ✅&nbsp;Verified     | Flatbed-only hardware                                                                                                                             |
+| **XP-3200**           | ✅&nbsp;Verified     | Flatbed-only hardware; shares the ET-2810 dialect over TLS; panel lists the destination but errors "Invalid" — use `scan:now`                     |
+| **XP-4100**           | ✅&nbsp;Verified     | Flatbed-only hardware; shares the ET-2750 dialect ([#139](https://github.com/mtheuma/epson2paperless/issues/139))                                 |
+| **XP-7100**           | ✅&nbsp;Verified     |                                                                                                                                                   |
+| Other Epson models    | 🧪&nbsp;Untested     | Try it; the log says whether it uses the generic dialect. Older ESC/I models try the WF-3620 settings                                             |
 
 ✅ **Verified**: every capability the hardware has is confirmed working on real hardware by someone. Any caveat in the Notes says what is still unconfirmed.
 
