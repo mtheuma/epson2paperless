@@ -50,7 +50,7 @@ The Action values are distinct panel options, not bit flags: `3` is not JPG + PD
 
 Action handling has two stages. `computeActionFromId` decodes the code to `jpg`, `pdf`, `preview` or `unknown` (`3` and any other value). `resolveEffectiveAction` then applies `PREVIEW_ACTION` and returns `jpg`, `pdf` or `null` (no scan). Preview is refused by default, and `PREVIEW_ACTION=jpg` or `pdf` turns it into a real scan. Panels don't always label it Preview: the ET-3700's "User setting" preset sends `4` too. A refused action still gets the 200 OK; no scan session follows, so the printer times out and shows "Communication problem".
 
-Some scanners send no `PushScanIDIn` at all. The button-only FF-680W and DS-575W send a `PushScan` carrying only a `JobNumberIn`, and such a trigger takes its sides and format from `SCAN_SIDES` and `SCAN_FORMAT`. This applies to any v3 trigger without a `PushScanIDIn` (and to the FF-680W and DS-575W whatever version they send); a v2 trigger without one is refused.
+Some scanners send no `PushScanIDIn` at all. The button-only FF-680W and DS-575W, and the DS-780N (which has a panel), send a `PushScan` carrying only a `JobNumberIn`, and such a trigger takes its sides and format from `SCAN_SIDES` and `SCAN_FORMAT`. This applies to any v3 trigger without a `PushScanIDIn` (and to the FF-680W and DS-575W whatever version they send); a v2 trigger without one is refused.
 
 ### Job control (NetScanMonitor v3)
 
