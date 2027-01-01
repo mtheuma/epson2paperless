@@ -71,11 +71,11 @@ Image tags:
 | Tag            | What it is                                                  |
 | -------------- | ----------------------------------------------------------- |
 | `:latest`      | The last final release. A release candidate never moves it. |
-| `:vX.Y.Z`      | One final release, e.g. `:v1.1.0`.                          |
+| `:vX.Y.Z`      | One final release, e.g. `:v1.1.1`.                          |
 | `:vX.Y.Z-rc.N` | A release candidate, e.g. `:v1.0.0-rc.1`.                   |
 | `:main`        | The current `main` branch, not yet released.                |
 
-To try a release candidate, set `image:` in `compose.yaml` to its tag, then `docker compose pull && docker compose up -d`. To go back, set it to a final release (e.g. `:v1.1.0`, or `:latest`), undo any settings that only the candidate accepts, and run the same two commands.
+To try a release candidate, set `image:` in `compose.yaml` to its tag, then `docker compose pull && docker compose up -d`. To go back, set it to a final release (e.g. `:v1.1.1`, or `:latest`), undo any settings that only the candidate accepts, and run the same two commands.
 
 Notes:
 
