@@ -192,14 +192,16 @@ describe("resolveDialect", () => {
 
   // Every replay fixture must resolve by its model identity to the entry its
   // fingerprint names, silently: the identity lookup changes nothing sent.
-  // The FF-680W and DS-575W resolve by name, so no trigger has to supply one.
+  // The FF-680W, DS-575W and DS-780N resolve by name, so no trigger has to supply one.
   it.each(REPLAY_FIXTURES)("resolves the $model fixture $path by identity", ({ model, path }) => {
     const { info, capa } = readInit1Bodies(path);
     const { resolved, warnings } = lookup(info, capa);
     expect(resolved.dialect).toMatchObject(
       unresolvedFields(OVERRIDES_BY_FINGERPRINT.get(computeCapaFingerprint(capa))!),
     );
-    expect(resolved.matchedBy).toBe(model === "FF-680W" || model === "DS-575W" ? "name" : "pid");
+    expect(resolved.matchedBy).toBe(
+      ["FF-680W", "DS-575W", "DS-780N"].includes(model) ? "name" : "pid",
+    );
     expect(warnings).toEqual([]);
   });
 });

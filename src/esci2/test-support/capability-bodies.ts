@@ -29,7 +29,8 @@ interface RawEvent {
 /**
  * Every committed ESC/I-2 replay fixture that records INIT1, with the source
  * the session was recorded scanning from. The DS-575W colour oracle is a
- * PARA-only excerpt with no INIT1, so it is left out.
+ * PARA-only excerpt with no INIT1, so it is left out. The DS-780N one stops
+ * before any image data, so it can be read here but not replayed.
  */
 export const REPLAY_FIXTURES: ReadonlyArray<{
   model: string;
@@ -59,6 +60,7 @@ export const REPLAY_FIXTURES: ReadonlyArray<{
     ["FF-680W", "pcap-extract/captures/ff-680w/adf-simplex-300", "adf"],
     ["DS-575W", "pcap-extract/captures/ds-575w/adf-duplex-600-mono-jpg", "adf"],
     ["DS-575W", "pcap-extract/captures/ds-575w/adf-simplex-400-mono-jpg", "adf"],
+    ["DS-780N", "pcap-extract/captures/ds-780n/adf-simplex-300-jpg.oracle", "adf"],
   ] as const
 ).map(([model, file, source]) => ({ model, path: `tools/${file}.jsonl`, source }));
 

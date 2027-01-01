@@ -27,7 +27,7 @@ const NEUTRAL_CAPA = "#GMMLISTUG10UG18#CMXLISTUNITUM08#FMTLISTRAW JPG ";
 const FIXTURE_MODELS = REPLAY_FIXTURES.filter(
   (f, i) => REPLAY_FIXTURES.findIndex((g) => g.model === f.model) === i,
 );
-const ADF_CRP_MODELS = ["FF-680W", "DS-575W"];
+const ADF_CRP_MODELS = ["FF-680W", "DS-575W", "DS-780N"];
 
 describe("the generic dialect, on every fixture model with its override ignored", () => {
   describe.each(FIXTURE_MODELS)("$model", ({ model, path }) => {
@@ -41,7 +41,7 @@ describe("the generic dialect, on every fixture model with its override ignored"
     if (entry.adfExtents !== null) sources.push("adf-simplex");
     if (entry.adfDuplex) sources.push("adf-duplex");
 
-    it("is adf-crp exactly for the FF-680W and DS-575W", () => {
+    it("is adf-crp exactly for the FF-680W, DS-575W and DS-780N", () => {
       expect(entry.paraProfile === "adf-crp").toBe(ADF_CRP_MODELS.includes(model));
     });
 

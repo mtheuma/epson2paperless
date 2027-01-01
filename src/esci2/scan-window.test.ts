@@ -306,7 +306,13 @@ describe("model overrides inherit the generic window where theirs matches it", (
     "ET-7700": { flatbed: A4, adf: null },
     "FF-680W": { flatbed: null, adf: { x0: 0, y0: 0, w: 1700, h: 7200 } },
     "DS-575W": { flatbed: null, adf: { x0: 0, y0: 0, w: 1700, h: 3100 } },
+    "DS-780N": { flatbed: null, adf: { x0: 0, y0: 0, w: 1700, h: 3100 } },
   };
+  // Inherits although its captured window differs at 75 DPI. Like the DS-575W's,
+  // that window is the full ADF area, and scaling it rounds past the area's
+  // edge there. The DS-780N scanned with the generic window before it had an
+  // override, so it keeps the clipped one.
+  const INHERITS_DESPITE_DIFFERENCE = new Set(["DS-780N"]);
 
   /** One fixture per model and CAPA fingerprint: the window rule reads only INIT1. */
   const models = [
@@ -379,6 +385,7 @@ describe("model overrides inherit the generic window where theirs matches it", (
       "FF-680W": at("adf", [50, 75, 100, 150, 200, 240, 300, 360, 400, 600]),
       // The full ADF area: the same window at every DPI but this one (below).
       "DS-575W": at("adf", [75]),
+      "DS-780N": at("adf", [75]),
     });
   });
 
@@ -389,9 +396,9 @@ describe("model overrides inherit the generic window where theirs matches it", (
   });
 
   it.each(models)(
-    "$model inherits the generic window exactly when every pair matches",
+    "$model inherits the generic window when every pair matches, or by exception",
     ({ model, entry }) => {
-      const inherits = !differingModels.has(model);
+      const inherits = !differingModels.has(model) || INHERITS_DESPITE_DIFFERENCE.has(model);
       for (const source of ["flatbed", "adf"] as const) {
         const own = source === "flatbed" ? entry.fbExtents : entry.adfExtents;
         const captured = CAPTURED[model][source];

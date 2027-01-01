@@ -10,8 +10,8 @@ import { recordedDialect } from "../test-support/dialects.js";
 import { STANDARD_BASE_DPI, baseDpiFor } from "../para-composer.js";
 
 describe("OVERRIDES_BY_FINGERPRINT", () => {
-  it("contains exactly twelve known fingerprints", () => {
-    expect(OVERRIDES_BY_FINGERPRINT.size).toBe(12);
+  it("contains exactly thirteen known fingerprints", () => {
+    expect(OVERRIDES_BY_FINGERPRINT.size).toBe(13);
   });
 
   it("includes ET-4950 family entry", () => {
@@ -151,6 +151,20 @@ describe("OVERRIDES_BY_FINGERPRINT", () => {
     expect(e!.monoGammaClass).toBe("ds575w-mono");
   });
 
+  it("includes DS-780N entry (ADF-only, plain TCP)", () => {
+    const e = OVERRIDES_BY_FINGERPRINT.get(
+      "d13f4af88840a142fff1a7dd9e2ec53becd4aba090daa90fc869ebd446267e44",
+    );
+    expect(e).toBeDefined();
+    expect(e!.fbExtents).toBeNull(); // ADF-only hardware — no fabricated flatbed extents
+    expect(e!.initPollIterations).toBe(12);
+    expect(e!.gmm).toBe("UG18");
+    expect(e!.gammaClass).toEqual({ jpg: "ff680w-adf", pdf: "ff680w-adf" });
+    expect(e!.cmxClass).toEqual({ jpg: "et2750-um08", pdf: "et2750-um08" });
+    expect(e!.adfExtents).toBe("generic");
+    expect(e!.monoGammaClass).toBeUndefined();
+  });
+
   it("supportsWireGrayscale matches composePara's gate (adf-crp + monoGammaClass)", () => {
     // DS-575W: adf-crp PARA profile with a greyscale LUT — the wire honours greyscale.
     expect(
@@ -211,6 +225,7 @@ describe("OVERRIDES_BY_FINGERPRINT", () => {
       "XP-7100 (ESC/I-2 over plain TCP)": true,
       "FF-680W (ESC/I-2 over plain TCP)": false,
       "DS-575W (ESC/I-2 over plain TCP)": false,
+      "DS-780N (ESC/I-2 over plain TCP)": false,
     });
   });
 
@@ -263,6 +278,8 @@ describe("OVERRIDES_BY_FINGERPRINT", () => {
       // colour PDF @ 200 DPI hardware-verified); 400/600: pcap-extracted
       // replay fixtures.
       "90f98ad1ef34fc40fcd9b49f880b0599569c80b343ab9b05c92d15cfac30b074": [200, 400, 600],
+      // DS-780N — hardware-verified at 300 DPI (#292).
+      d13f4af88840a142fff1a7dd9e2ec53becd4aba090daa90fc869ebd446267e44: [300],
       // ET-2810 / ET-2870 / XP-3200 — hardware-validated at 300 DPI (#132).
       "708704b6abb184cede037fcd9893ea81f69651fde28780cde0162dfa33a33f6e": [300],
       // ET-8500 — hardware-confirmed at 300 DPI (#120).
@@ -292,6 +309,7 @@ describe("MODEL_OVERRIDES model identity", () => {
       ["ET-15000 (ESC/I-2 over plain TCP)", ["116E"], []],
       ["FF-680W (ESC/I-2 over plain TCP)", [], ["FF-680W"]],
       ["DS-575W (ESC/I-2 over plain TCP)", [], ["DS-575W"]],
+      ["DS-780N (ESC/I-2 over plain TCP)", [], ["DS-780N"]],
       ["ET-2810 / ET-2870 / XP-3200 (ESC/I-2)", ["118A", "11C9", "11AF"], []],
       ["ET-8500 (ESC/I-2)", ["1193"], []],
       ["ET-7700 (ESC/I-2)", ["112B"], []],

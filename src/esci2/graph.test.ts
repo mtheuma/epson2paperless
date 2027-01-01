@@ -1102,6 +1102,7 @@ describe("esci2Graph POST_MODE_STAT — unconfirmed duplex orientation warning",
     ["XP-7100", "56d26c61896ca417807ac68d37775036fa1e702ee44c0beaa27d8a6ea9fa457e"],
     ["FF-680W", FF680W_FP],
     ["DS-575W", "90f98ad1ef34fc40fcd9b49f880b0599569c80b343ab9b05c92d15cfac30b074"],
+    ["DS-780N", "d13f4af88840a142fff1a7dd9e2ec53becd4aba090daa90fc869ebd446267e44"],
   ])("is silent on a duplex scan for the %s, whose orientation is confirmed", (_model, fp) => {
     const entry = recordedDialect(fp);
     expect(entry.adfDuplex).toBe(true);
