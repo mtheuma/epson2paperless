@@ -253,6 +253,27 @@ describe("createImageChunkFolder", () => {
   });
 });
 
+describe("serial masking", () => {
+  it("masks the serial number in an INFO reply split across TCP segments, keeping its length", () => {
+    const frame = (info: string) => {
+      const out = isFrame(0xa000, info.length);
+      out.write(info, 12, "latin1");
+      return out;
+    };
+    const reply = frame("#DSZi0001536#S/Nh00AABCD123456#DFMd100");
+    const folder = createImageChunkFolder();
+    folder.feed({ dir: "p>h", ts: 1, hex: reply.subarray(0, 36).toString("hex") });
+    folder.feed({ dir: "p>h", ts: 2, hex: reply.subarray(36).toString("hex") });
+    expect(folder.finish()).toEqual([
+      {
+        dir: "p>h",
+        ts: 2,
+        hex: frame("#DSZi0001536#S/Nh00A**********#DFMd100").toString("hex"),
+      },
+    ]);
+  });
+});
+
 describe("directionFor", () => {
   it("treats the scan port as the printer side", () => {
     expect(directionFor(1865, 1865)).toBe("p>h");
