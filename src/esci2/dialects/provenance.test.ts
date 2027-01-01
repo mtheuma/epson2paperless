@@ -20,15 +20,18 @@ import {
 
 const README = readFileSync("README.md", "utf8");
 
-// ✅ models with a report of their own but no recorded dialect: no log from
-// them names what they resolved, whether an existing override (by sharing its
-// CAPA fingerprint) or the generic dialect. Their colour bytes aren't tied to
-// any override, so these checks don't guard them. Each leaves this list when
-// a debug log places it in an override's siblings.
+// ✅ models with a report of their own but no model override recorded for them.
+// The DS-780N runs the generic dialect. No log from the others names what they
+// resolved, whether an existing override (by sharing its CAPA fingerprint) or
+// the generic dialect. Their colour bytes aren't tied to any override, so these
+// checks don't guard them. Each leaves this list when a debug log places it in
+// an override's siblings, or it gets an override of its own.
 const UNPLACED: Readonly<Record<string, readonly Evidence[]>> = {
   "WF-2845": [{ kind: "reporter-report", link: { issue: 178 } }],
   "ET-3700": [{ kind: "reporter-report", link: { issue: 228 } }],
   "WF-2950": [{ kind: "reporter-report", link: { issue: 258 } }],
+  "ET-2870": [{ kind: "reporter-report", link: { issue: 291 } }],
+  "DS-780N": [{ kind: "reporter-scan", link: { issue: 292 } }],
 };
 
 /** A copy of the overrides with one changed, by model name. */
@@ -118,7 +121,7 @@ describe("provenance", () => {
       ),
     );
     expect(siblings).toEqual({ "ET-3950": "ET-4950", "XP-4100": "ET-2750", "XP-3200": "ET-2810" });
-    expect(Object.keys(UNPLACED)).toEqual(["WF-2845", "ET-3700", "WF-2950"]);
+    expect(Object.keys(UNPLACED)).toEqual(["WF-2845", "ET-3700", "WF-2950", "ET-2870", "DS-780N"]);
   });
 
   describe("colour", () => {
@@ -342,6 +345,8 @@ describe("provenance", () => {
 
     it("fails for a ✅ model no override serves", () => {
       expect(provenanceProblems(README, MODEL_OVERRIDES, {})).toEqual([
+        "DS-780N: ✅ in the README, but no model override serves it",
+        "ET-2870: ✅ in the README, but no model override serves it",
         "ET-3700: ✅ in the README, but no model override serves it",
         "WF-2845: ✅ in the README, but no model override serves it",
         "WF-2950: ✅ in the README, but no model override serves it",
