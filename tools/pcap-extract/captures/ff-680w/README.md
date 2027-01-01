@@ -76,6 +76,8 @@ These fixtures are large (~1.5–3.9 MB) because the FF-680W's image data rides 
 0xa000 IS frames rather than the 0xa200 stream that pcap-extract folds into a
 summary record — expected and harmless; replay is byte-exact regardless.
 
+The scanner's serial number (`#S/Nh` in the INFO reply) is masked with `*`.
+
 CAPA fingerprint: `5d4dea564bf876ff0714a167b700007bd381de839615ad8dbded0c59c53eaabd`
 
 The source `.pcap` files (plus the `analyze-para.ts` / `trim-init-handshake.ts`

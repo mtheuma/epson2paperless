@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
 import { createIsFrameReader } from "../../src/is-frame-stream.js";
+import { redactSerial } from "../../src/esci2/segments.js";
 
 export interface ExtractOptions {
   pcapPath: string;
@@ -279,7 +280,8 @@ export function runTshark(
 
 /**
  * Streaming version of the image-chunk folder. Replace runs of IS-0xa200 image
- * chunks with a single summary record; other IS frames pass through verbatim.
+ * chunks with a single summary record; other IS frames pass through verbatim,
+ * except that the serial number in an INFO reply is masked.
  *
  * Large image payloads are typically split across many TCP frames, and the
  * printer occasionally packs more than one IS frame's bytes into a single TCP
@@ -321,9 +323,10 @@ function createImageChunkFolder(): ImageChunkFolder {
       run.totalBytes += size;
     } else {
       flushRun();
-      // Re-emit the complete IS frame verbatim — no header reconstruction, so no
-      // assumption about the offset-4 field.
-      out.push({ dir: "p>h", ts, hex: f.frame.toString("hex") });
+      // Re-emit the complete IS frame, with no header reconstruction, so no
+      // assumption about the offset-4 field. Only a serial number is changed:
+      // fixtures are committed to a public repo.
+      out.push({ dir: "p>h", ts, hex: redactSerial(f.frame).toString("hex") });
     }
   };
 

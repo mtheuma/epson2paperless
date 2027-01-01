@@ -77,7 +77,7 @@ tshark -r <pcap> -Y "tcp.port==1865" -T fields -e tcp.stream -e ip.src -e ip.dst
 
 or read the `tcp.stream` field of a packet in Wireshark. Pass the endpoints in the address family the session actually used: a Bonjour-discovered scanner can pick IPv6 with no user control over the choice (the ET-2550, issue #166), and then the `ip.*` columns above come back blank and `<hostIp>` / `<printerIp>` take the IPv6 literals.
 
-Commit the result under `tools/pcap-extract/captures/<model>/`, where it drives that model's replay test ([Replay tests](#replay-tests)).
+Commit the result under `tools/pcap-extract/captures/<model>/`, where it drives that model's replay test ([Replay tests](#replay-tests)). The extractor masks the scanner's serial number (`#S/Nh` in INFO), and `tools/fixture-serials.test.ts` checks every committed fixture for one, Frida captures included.
 
 #### Fixture format
 

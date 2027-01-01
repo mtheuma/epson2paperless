@@ -27,6 +27,14 @@ to their new bytes, and a byte range missing from the capture entirely is a
 hard error. Retransmission-flagged frames are kept — on lossy (Wi-Fi)
 captures they can be the only copy of a byte range.
 
+## Serial numbers
+
+Some scanners (the FF-680W, DS-575W and ES-C320W among them) send their serial
+number in the INFO reply, as `#S/Nh`. The extractor overwrites it with `*`,
+keeping the length, and `tools/fixture-serials.test.ts` fails if any committed
+fixture still holds one. Nothing else is masked: check a new fixture for other
+identifying data before committing it.
+
 ## Fixture format
 
 One JSON object per line. Most events are `{dir, ts, hex}`. Long runs of
