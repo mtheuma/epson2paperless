@@ -49,6 +49,7 @@ describe("parseInfoTokens", () => {
       "ET-7700": { prdPid: "112B", prdName: null },
       "FF-680W": { prdPid: null, prdName: "FF-680W" },
       "DS-575W": { prdPid: null, prdName: "DS-575W" },
+      "DS-780N": { prdPid: null, prdName: "DS-780N" },
     };
     expect({ prdPid: parsed.prdPid, prdName: parsed.prdName }).toEqual(expected[model]);
   });

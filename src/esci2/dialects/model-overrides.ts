@@ -544,6 +544,46 @@ export const MODEL_OVERRIDES: readonly ModelOverride[] = [
       ],
     },
   },
+  // Its status polls come and go with Epson's software (the excerpt holds 14
+  // before PARA), so the count is the generic dialect's 12, which the
+  // reporter's scans ran on. Its curves are the FF-680W's, sent in another
+  // channel order; the order doesn't matter to it, as the reporter's scans used
+  // a third one.
+  {
+    pids: [],
+    names: ["DS-780N"],
+    capaFingerprints: ["d13f4af88840a142fff1a7dd9e2ec53becd4aba090daa90fc869ebd446267e44"],
+    displayName: "DS-780N (ESC/I-2 over plain TCP)",
+    initPollIterations: 12,
+    fbExtents: null, // ADF-only hardware — no flatbed
+    adfExtents: "generic",
+    windowDpi: 200,
+    duplexOrientationEvidence: {
+      backRotated: false,
+      source: "hardware report (#292): duplex backs arrive upright with no compensation",
+    },
+    gmm: "UG18",
+    gammaClass: { jpg: "ff680w-adf", pdf: "ff680w-adf" },
+    cmxClass: { jpg: "et2750-um08", pdf: "et2750-um08" },
+    verifiedWireDpis: [300], // the reporter's hardware (#292)
+    provenance: {
+      models: ["DS-780N"],
+      colour: [
+        {
+          kind: "epson-capture",
+          link: { fixture: `${PCAP}/ds-780n/adf-simplex-300-jpg.oracle.jsonl` },
+          vouchesFor: "61b8d0509942f6e8",
+        },
+      ],
+      window: [
+        {
+          kind: "epson-capture",
+          link: { fixture: `${PCAP}/ds-780n/adf-simplex-300-jpg.oracle.jsonl` },
+        },
+      ],
+      pollCount: [{ kind: "reporter-report", link: { issue: 292 } }],
+    },
+  },
   // The ET-2810 never triggers a scan itself: its button combo is a USB-host
   // scan and it lists no network destination, so it is host-trigger only.
   //

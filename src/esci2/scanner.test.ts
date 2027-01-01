@@ -1736,3 +1736,40 @@ describe("runEsci2ScanOverPlain — DS-575W fixture replay", () => {
     expect(recipePara.equals(capturedPara)).toBe(true);
   });
 });
+
+const DS780N_FP = "d13f4af88840a142fff1a7dd9e2ec53becd4aba090daa90fc869ebd446267e44";
+
+// The DS-780N excerpt stops before any image data, so it is compared, not driven.
+describe("composePara — DS-780N Epson capture", () => {
+  // Two differences are known. Epson's software asked for no skew correction or
+  // double-feed detection ("DFL0", two GUI options this service always asks
+  // for), and it sends the three tone curves in RED/GRN/BLU order. Everything
+  // else, each curve's bytes included, must match.
+  const GMT_LENGTH = 268;
+  function normalize(para: Buffer): string[] {
+    const rsm = para.indexOf("#RSM");
+    const gmt = para.indexOf("#GMT");
+    const cmx = gmt + 3 * GMT_LENGTH;
+    expect(para.toString("latin1", cmx, cmx + 4)).toBe("#CMX");
+    const curves = [0, 1, 2].map((i) =>
+      para.toString("hex", gmt + i * GMT_LENGTH, gmt + (i + 1) * GMT_LENGTH),
+    );
+    return [para.toString("hex", rsm, gmt), ...curves.sort(), para.toString("hex", cmx)];
+  }
+  const flags = (para: Buffer) => para.toString("latin1", 0, para.indexOf("#RSM"));
+
+  it("colour simplex 300 DPI PARA matches composePara but for the GUI flags and curve order", () => {
+    const capturedPara = extractCapturedParaBody(
+      loadFixture(
+        path.join("tools/pcap-extract/captures/ds-780n", "adf-simplex-300-jpg.oracle.jsonl"),
+      ),
+    );
+    const recipePara = composePara(
+      makeParaSpec(recordedDialect(DS780N_FP), "adf-simplex", "jpg", 300, "color"),
+    );
+    expect(recipePara.length).toBe(996);
+    expect(normalize(recipePara)).toEqual(normalize(capturedPara));
+    expect(flags(capturedPara)).toBe("#ADFCRP DFL0");
+    expect(flags(recipePara)).toBe("#ADFCRP SKEWDFL1");
+  });
+});

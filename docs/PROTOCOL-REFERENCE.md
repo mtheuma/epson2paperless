@@ -71,11 +71,11 @@ Job control follows the request, not the model: v1 and v2 requests get none, exc
 
 ## Scan session variants on port 1865
 
-| Variant       | Transport    | Command set          | Hardware (examples)                         |
-| ------------- | ------------ | -------------------- | ------------------------------------------- |
-| `esci2`       | TLS over TCP | ESC/I-2 over IS      | ET-4950 family, ET-2950, ET-2870, XP-3200   |
-| `esci2-plain` | Plain TCP    | ESC/I-2 over IS      | ET-2750, XP-7100, ET-4800, FF-680W, DS-575W |
-| `esci`        | Plain TCP    | Legacy ESC/I over IS | WF-3620 family, XP-620, ET-2550             |
+| Variant       | Transport    | Command set          | Hardware (examples)                                  |
+| ------------- | ------------ | -------------------- | ---------------------------------------------------- |
+| `esci2`       | TLS over TCP | ESC/I-2 over IS      | ET-4950 family, ET-2950, ET-2870, XP-3200            |
+| `esci2-plain` | Plain TCP    | ESC/I-2 over IS      | ET-2750, XP-7100, ET-4800, FF-680W, DS-575W, DS-780N |
+| `esci`        | Plain TCP    | Legacy ESC/I over IS | WF-3620 family, XP-620, ET-2550                      |
 
 Each variant is named by the `PRINTER_PROTOCOL` value that forces it. The variant is decided per scan session by the transport, not by the dialect: ESC/I-2 model overrides are keyed by model identity, and some are transport-agnostic. The ET-8500 has been reported over both TLS and plain TCP, and the ET-2810 (plain TCP), ET-2870 (TLS) and XP-3200 (TLS) share one CAPA fingerprint and one model override.
 
@@ -88,10 +88,10 @@ Under `PRINTER_PROTOCOL=auto`, `src/protocol-probe.ts` picks the variant for eac
 
 Both protocol generations send a welcome on plain TCP, so its presence means only "plain TCP". Byte 1 is what separates them:
 
-| payload[1] | Variant       | Models (committed fixtures)                 |
-| ---------- | ------------- | ------------------------------------------- |
-| `0x02`     | `esci`        | WF-3620, XP-620, and the ESC/I-2 ET-7700    |
-| `0x04`     | `esci2-plain` | ET-2750, XP-7100, ET-4800, FF-680W, DS-575W |
+| payload[1] | Variant       | Models (committed fixtures)                          |
+| ---------- | ------------- | ---------------------------------------------------- |
+| `0x02`     | `esci`        | WF-3620, XP-620, and the ESC/I-2 ET-7700             |
+| `0x04`     | `esci2-plain` | ET-2750, XP-7100, ET-4800, FF-680W, DS-575W, DS-780N |
 
 Real welcome payloads are `01 02 00 00 00` and `01 04 00 00 00`; the XP-620's is byte-identical to the WF-3620's. What the byte means is unknown, so it is treated as an observed family marker, and any value other than `0x02` classifies as `esci2-plain`.
 
@@ -256,7 +256,7 @@ Before the mode switch the session runs two capability cycles: `INFO → CAPA �
 
 INFO and CAPA describe the scanner: resolutions, colour modes, sources and the like. The session uses them to resolve the model ([How printer-model differences are handled](#how-printer-model-differences-are-handled)), to derive the capability fields, and to choose the wire resolution and JPEG quality ([Scan resolution and JPEG quality](#scan-resolution-and-jpeg-quality)). Colour (the gamma and CMX classes, `gmm`) is not negotiated but taken from the dialect's pinned data, transcribed from that model's capture. Every supported printer's colour parameters are fixed in firmware for what this project needs, so negotiating them would only restate what the captures pin, at the cost of more reverse-engineering work and no change to the result. Resolution is the exception because a single fixed DPI doesn't serve every use the way a fixed colour curve does.
 
-**Init poll.** The session then runs `FS Y → STAT → FIN` up to `ctx.entry.initPollIterations` times: 3 for most dialects, 2 for the ET-2750, 8 for the FF-680W, 12 for the DS-575W. The count isn't tied to the transport, and it is a counter, not a readiness check: the STAT replies are drained unread. After at least one good cycle, a non-ACK to `FS Y` ends the poll early with a warning carrying the reply bytes, and if the mode switch or PARA then fails, the error names that non-ACK as the likely cause. A non-ACK on the first cycle fails the session. This is defensive: no capture shows a printer refusing `FS Y` mid-poll, and none shows what the ET-2750 does with a third `FS Y`.
+**Init poll.** The session then runs `FS Y → STAT → FIN` up to `ctx.entry.initPollIterations` times: 3 for most dialects, 2 for the ET-2750, 8 for the FF-680W, 12 for the DS-575W and DS-780N. The count isn't tied to the transport, and it is a counter, not a readiness check: the STAT replies are drained unread. After at least one good cycle, a non-ACK to `FS Y` ends the poll early with a warning carrying the reply bytes, and if the mode switch or PARA then fails, the error names that non-ACK as the likely cause. A non-ACK on the first cycle fails the session. This is defensive: no capture shows a printer refusing `FS Y` mid-poll, and none shows what the ET-2750 does with a third `FS Y`.
 
 Epson captures poll for longer (11–14 cycles on the ET-4950 family and ET-4800, while the printer wakes the feeder), but that count isn't a readiness gate. A few cycles suffice for an awake printer, and the replay fixtures are trimmed to match.
 
@@ -284,7 +284,7 @@ Lowercase `#err` is the header token. Uppercase `#ERR` tokens are status errors 
 The panel has no source selector and the push-scan request doesn't name one, so the printer detects its own source with the ADF paper sensor and reports it. How the session reads it depends on the sources INFO advertises (`sourceDetection`, derived for every session):
 
 - **Both a flatbed and an ADF** (`pre-para-status`; among recorded models the ET-4950 family, XP-7100, ET-4800, ET-15000 and WF-3835): the reply's content decides. `#ERRADF PE` ("ADF paper empty") → flatbed. Anything else, no error or any other ADF code (which reads as a document in the feeder), → ADF. A loaded feeder wins over a document on the glass, and its reply carries no error, so to scan the flatbed the user must clear the ADF. On every recorded session the flatbed reply is the 12-byte `#ERRADF PE  ` (`STATx000000C`) and the ADF reply is a zero-length `STATx0000000`, so content and declared length agree on the fixtures. A non-zero declared length must be drained with a pure-read before the next command, or the IS framing desyncs.
-- **One source** (`fixed-flatbed` / `fixed-adf`): `ctx.source` is pinned at INIT1 and the reply never changes it. The ET-2750 depends on this: with no ADF, its status reply is header and filler only, which a content read would take for ADF. The other flatbed-only models (ET-2950, ET-2810 / ET-2870 / XP-3200, ET-8500, ET-7700) take the same path, and the ADF-only FF-680W and DS-575W are `fixed-adf`.
+- **One source** (`fixed-flatbed` / `fixed-adf`): `ctx.source` is pinned at INIT1 and the reply never changes it. The ET-2750 depends on this: with no ADF, its status reply is header and filler only, which a content read would take for ADF. The other flatbed-only models (ET-2950, ET-2810 / ET-2870 / XP-3200, ET-8500, ET-7700) take the same path, and the ADF-only FF-680W, DS-575W and DS-780N are `fixed-adf`.
 
 `ctx.source` governs the PARA body, the IMG loop's end condition and POSTSCAN. On every replay fixture the first status and the status before PARA give the same source. Only the DS-575W duplex capture differs between them (its first statuses report `ADF PE`, which clears by the status before PARA), and that printer is ADF-only.
 
@@ -328,7 +328,7 @@ The unlock adapter is the outer one, so its destroy-time `end()` passes through 
 
 ### ESC/I-2 over plain TCP
 
-Most models added since the ET-4950 speak ESC/I-2 without TLS, from flatbed-only (ET-2750, ET-7700) through flatbed + ADF (XP-7100, ET-4800) to ADF-only (FF-680W, DS-575W). `runEsci2ScanOverPlain` (`src/esci2/scanner.ts`) runs the same graph, so the IS framing, commands, PARA structure, IMG loop and async events are as above. The differences:
+Most models added since the ET-4950 speak ESC/I-2 without TLS, from flatbed-only (ET-2750, ET-7700) through flatbed + ADF (XP-7100, ET-4800) to ADF-only (FF-680W, DS-575W, DS-780N). `runEsci2ScanOverPlain` (`src/esci2/scanner.ts`) runs the same graph, so the IS framing, commands, PARA structure, IMG loop and async events are as above. The differences:
 
 - The shell uses `net.connect` with no TLS adapter, and the printer sends its welcome straight after the TCP connect. `PRINTER_CERT_FINGERPRINT` has nothing to pin and is rejected at startup.
 - Epson's software opens a throwaway connection on 1865 before the real session (a rejected TLS probe on the XP-7100, ET-4800, FF-680W and DS-575W; an aborted SYN/RST on the ET-2750), so each capture holds two `tcp.port==1865` conversations and the real one must be [isolated with `--stream`](REVERSE-ENGINEERING.md#extract-a-fixture).
@@ -338,7 +338,7 @@ Most models added since the ET-4950 speak ESC/I-2 without TLS, from flatbed-only
 
 Each supported ESC/I-2 model has a model override in `src/esci2/dialects/model-overrides.ts`. Overrides are pure data, holding only what the printer's replies can't tell us:
 
-- **Identity keys** (`pids`, `names`, `capaFingerprints`): the product IDs the models report in their INFO `#PRD` reply, the product names the FF-680W and DS-575W report there instead, and sha256 fingerprints of their CAPA replies (`src/esci2/capa-fingerprint.ts`). A model whose PID isn't known yet (ET-3950, XP-4100) resolves through the fingerprint it shares with a sibling.
+- **Identity keys** (`pids`, `names`, `capaFingerprints`): the product IDs the models report in their INFO `#PRD` reply, the product names the FF-680W, DS-575W and DS-780N report there instead, and sha256 fingerprints of their CAPA replies (`src/esci2/capa-fingerprint.ts`). A model whose PID isn't known yet (ET-3950, XP-4100) resolves through the fingerprint it shares with a sibling.
 - **The init-poll count** (`initPollIterations`).
 - **Scan windows** (`fbExtents`, `adfExtents`): the captured paper size at `windowDpi` (300 unless set; 200 for the `adf-crp` scanners), or `"generic"` to inherit the [generic scan window](#the-generic-dialect). An override keeps its own window only where the generic one differs from it at some advertised DPI on some source: the ET-2750 (2477×3500), XP-7100 (Letter), FF-680W (long page) and DS-575W (the generic window is clipped at 75 DPI, where its own scales one pixel past the scan area). A session whose derived PARA profile reads a pinned window at another reference DPI rescales it first.
 - **Colour**: a `gmm` constant and named `gammaClass` / `cmxClass` entries from `src/esci2/data/gamma-classes.ts` and `cmx-classes.ts`, each transcribed verbatim from a captured fixture and never generated. (`identity-um08` names the `et2750-um08` bytes, the identity matrix, for a record that should say so: the ET-8500 and ET-7700 overrides and the generic dialect.) Each class is tagged neutral or Epson-look (a CMX class by whether it is the identity matrix), and `checkColourPair` (`src/esci2/data/colour-pair.ts`) rejects a mixed pair; a test holds every override to it.
@@ -404,7 +404,7 @@ Within a dialect, the standard profile's source variants differ in up to three p
 
 The third is the `#ACQ` scan window, the dialect's window for that source, so whether it differs is per model. On the ET-4950 family the ADF window starts at x `0000069` where the flatbed's starts at `0000000`; the XP-7100's windows are identical, both at x 0. Everything else is identical across sources: the three RGB gamma tables (`#GMTRED` / `#GMTGRN` / `#GMTBLU`), the CMX matrix, the 1 MB buffer-size token, and the `#RSM` / `#RSS` resolution fields, which scale with the wire resolution on every dialect ([Scan resolution and JPEG quality](#scan-resolution-and-jpeg-quality)) along with the window. Duplex comes from Sides: the session threads `PushScanIDIn[0]` as `ctx.duplex`, which `makeParaSpec` folds into the `adf-duplex` source axis.
 
-The `adf-crp` profile (FF-680W, DS-575W) has no per-source token. Its sides axis is a `DPLX` token inside the `#ADFCRP` prefix. The other `#ADFCRP` flags, `SKEW` (skew correction) and `DFL1` (double-feed detection), are scan options the service offers no setting for: it always asks for both, in the FF-680W's order. Those two flags and three of the profile's segments go out only when the printer's own replies list them, because a printer can answer `#parFAIL` to a PARA carrying one it doesn't list (the ES-C320W does for `DFL1` and `#CRP`, issue #212):
+The `adf-crp` profile (FF-680W, DS-575W, DS-780N) has no per-source token. Its sides axis is a `DPLX` token inside the `#ADFCRP` prefix. The other `#ADFCRP` flags, `SKEW` (skew correction) and `DFL1` (double-feed detection), are scan options the service offers no setting for: it always asks for both, in the FF-680W's order. Those two flags and three of the profile's segments go out only when the printer's own replies list them, because a printer can answer `#parFAIL` to a PARA carrying one it doesn't list (the ES-C320W does for `DFL1` and `#CRP`, issue #212):
 
 | Part                   | Sent when                      |
 | ---------------------- | ------------------------------ |
@@ -414,7 +414,7 @@ The `adf-crp` profile (FF-680W, DS-575W) has no per-source token. Its sides axis
 | `#DFAi0000000iNNNNNNN` | INFO (not CAPA) carries `#DFM` |
 | `#LAMOFF `             | CAPA's `#LAMLIST` lists `OFF`  |
 
-The FF-680W and DS-575W list all five, so their bodies carry every part.
+The FF-680W, DS-575W and DS-780N list all five, so their bodies carry every part.
 
 **Action.** The printer streams JPEG whatever the panel's Action, and PDF is composed on the host, so the printer is never told "PDF". The body is action-invariant on most dialects (ET-4950 family, ET-2750, ET-4800), and the ADF replay tests reuse one Frida JPG capture for both `action='jpg'` and `action='pdf'`. The XP-7100 is the exception: its override carries per-action gamma and CMX classes, so its PARA differs between JPG and PDF even though its image stream doesn't. (The committed flatbed JPG and PDF captures are separate Frida sessions, so they differ slightly in polling cadence, but not in structure.)
 
@@ -434,6 +434,7 @@ PARA length depends on the dialect and the source, not on DPI: `#RSM`, `#RSS` an
 | ET-15000                    | plain TCP | 936 B   | 944 B               | —                    |
 | FF-680W                     | plain TCP | —       | 996 B               | 1000 B               |
 | DS-575W                     | plain TCP | —       | 996 B (grey: 460 B) | 1000 B (grey: 464 B) |
+| DS-780N                     | plain TCP | —       | 996 B               | 1000 B               |
 | ET-2810 / ET-2870 / XP-3200 | either†   | 936 B   | —                   | —                    |
 | ET-8500                     | either†   | 944 B   | —                   | —                    |
 | ET-7700                     | plain TCP | 944 B   | —                   | —                    |
@@ -475,7 +476,7 @@ A printer that advertises no lists at all gets a one-element set, its PARA profi
 
 ### Scan-window scaling from the override reference DPI
 
-A model override's own `fbExtents` / `adfExtents` are pinned at its PARA profile's reference DPI: `STANDARD_BASE_DPI` (300) or `ADF_CRP_BASE_DPI` (200, the FF-680W and DS-575W). An inherited `"generic"` window isn't scaled, because it is computed at the wire DPI. `composePara` scales the `#RSM` / `#RSS` fields and the `#ACQ` window by `resolution / referenceDpi`:
+A model override's own `fbExtents` / `adfExtents` are pinned at its PARA profile's reference DPI: `STANDARD_BASE_DPI` (300) or `ADF_CRP_BASE_DPI` (200, the FF-680W, DS-575W and DS-780N). An inherited `"generic"` window isn't scaled, because it is computed at the wire DPI. `composePara` scales the `#RSM` / `#RSS` fields and the `#ACQ` window by `resolution / referenceDpi`:
 
 - **Standard profile:** all four `#ACQ` fields, offsets included; an unscaled ET-4950 ADF `x0=69` would shift the crop at any DPI but 300. It scales the window's edges (near edge rounded, far edge floored) and derives width and height from them, because rounding offset and size independently can overshoot. The ET-4950 ADF window spans the full advertised 8.5 in area (`69 + 2481 = 2550` at 300 DPI); at 150 DPI independent rounding (`35 + 1241 = 1276`) lands one pixel past the 1275-px edge, which the firmware rejects with `#parFAIL` (ET-4956, hardware-verified).
 - **`adf-crp` profile:** width and height only; `x0` / `y0` pass through unscaled. Every `adf-crp` override's origin is `0,0`, so the difference doesn't show on the wire today, but the two profiles' rules genuinely differ.

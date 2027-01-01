@@ -99,8 +99,8 @@ describe("deriveCapabilities — rules", () => {
     expect(derive(ascii("#AFM#EXI"), ascii("#ADFLDF #DFMd100")).dfa).toBe(false);
   });
 
-  it("the FF-680W and DS-575W list every gate, so their PARA keeps every segment", () => {
-    const crp = REPLAY_FIXTURES.filter((f) => ["FF-680W", "DS-575W"].includes(f.model));
+  it("the FF-680W, DS-575W and DS-780N list every gate, so their PARA keeps every segment", () => {
+    const crp = REPLAY_FIXTURES.filter((f) => ["FF-680W", "DS-575W", "DS-780N"].includes(f.model));
     expect(crp.length).toBeGreaterThan(0);
     for (const { path } of crp) {
       const { info, capa } = readInit1Bodies(path);
@@ -271,12 +271,12 @@ describe("derived sources agree with the model override on every replay fixture"
     expect(derive(info, capa).sources).toEqual(entrySources(entry!));
   });
 
-  it("adf-crp is derived for exactly the FF-680W and DS-575W", () => {
+  it("adf-crp is derived for exactly the FF-680W, DS-575W and DS-780N", () => {
     const crp = REPLAY_FIXTURES.filter(({ path }) => {
       const { info, capa } = readInit1Bodies(path);
       return derive(info, capa).paraProfile === "adf-crp";
     });
-    expect(new Set(crp.map((f) => f.model))).toEqual(new Set(["FF-680W", "DS-575W"]));
+    expect(new Set(crp.map((f) => f.model))).toEqual(new Set(["FF-680W", "DS-575W", "DS-780N"]));
   });
 });
 
@@ -403,6 +403,14 @@ const LIVE_FIELDS: Record<string, Partial<LiveFields>> = {
     duplexBackRotated: false,
   },
   "DS-575W": {
+    qit: false,
+    cct: false,
+    adfDuplex: true,
+    paraProfile: "adf-crp",
+    sourceDetection: "fixed-adf",
+    duplexBackRotated: false, // single-pass ADF (#ADFDPLX1SCN)
+  },
+  "DS-780N": {
     qit: false,
     cct: false,
     adfDuplex: true,
