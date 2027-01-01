@@ -263,7 +263,7 @@ describe("OVERRIDES_BY_FINGERPRINT", () => {
       // colour PDF @ 200 DPI hardware-verified); 400/600: pcap-extracted
       // replay fixtures.
       "90f98ad1ef34fc40fcd9b49f880b0599569c80b343ab9b05c92d15cfac30b074": [200, 400, 600],
-      // ET-2810 / XP-3200 — hardware-validated at 300 DPI (#132).
+      // ET-2810 / ET-2870 / XP-3200 — hardware-validated at 300 DPI (#132).
       "708704b6abb184cede037fcd9893ea81f69651fde28780cde0162dfa33a33f6e": [300],
       // ET-8500 — hardware-confirmed at 300 DPI (#120).
       "05b5c7eaad217e9538883f3fffe9796464689a5d9006c5b3e3c3fd2c24e21467": [300],
@@ -292,7 +292,7 @@ describe("MODEL_OVERRIDES model identity", () => {
       ["ET-15000 (ESC/I-2 over plain TCP)", ["116E"], []],
       ["FF-680W (ESC/I-2 over plain TCP)", [], ["FF-680W"]],
       ["DS-575W (ESC/I-2 over plain TCP)", [], ["DS-575W"]],
-      ["ET-2810 / XP-3200 (ESC/I-2)", ["118A", "11AF"], []],
+      ["ET-2810 / ET-2870 / XP-3200 (ESC/I-2)", ["118A", "11C9", "11AF"], []],
       ["ET-8500 (ESC/I-2)", ["1193"], []],
       ["ET-7700 (ESC/I-2)", ["112B"], []],
       ["WF-3835 (ESC/I-2 over plain TCP)", ["117A"], []],
