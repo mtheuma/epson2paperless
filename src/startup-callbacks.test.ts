@@ -51,6 +51,36 @@ const PANEL_INFO: PushScanInfo = {
  */
 const PREVIEW_INFO: PushScanInfo = { ...PANEL_INFO, action: "preview" };
 
+const NAMED_INFO: PushScanInfo = {
+  ...PANEL_INFO,
+  pushScanId: null,
+  jobNumber: "1",
+  action: "unknown",
+  protocolVersion: "3.00",
+  productName: "PID 0164",
+};
+
+const namedConfig = () =>
+  makeConfig({
+    jobs: [
+      { name: "First" },
+      {
+        name: "Second",
+        format: "jpg",
+        sides: "simplex",
+        resolution: 600,
+        outputDir: "photos",
+      },
+    ],
+  });
+
+const expectedNamedArgs = {
+  action: "jpg",
+  duplex: false,
+  overrides: expect.objectContaining({ scanResolution: 600 }),
+  outputDir: "/test-output/photos",
+};
+
 const PEER = "203.0.113.9";
 
 const settle = () => new Promise((r) => setImmediate(r));
@@ -83,6 +113,15 @@ beforeEach(() => {
 });
 
 describe("buildDaemonPushScanCallback", () => {
+  it("passes the selected named job through to the dispatcher", async () => {
+    const admission = createScanAdmission(createInflightTracker());
+    const dispatch = vi.fn<(args: DispatchArgs) => Promise<void>>(() => Promise.resolve());
+    admission.reserve();
+    buildDaemonPushScanCallback({ config: namedConfig(), admission, dispatch })(NAMED_INFO, PEER);
+    expect(dispatch).toHaveBeenCalledWith(expect.objectContaining(expectedNamedArgs));
+    await settle();
+  });
+
   it("dispatches the panel's scan and converts the reservation into a tracked scan", async () => {
     const inflight = createInflightTracker();
     const admission = createScanAdmission(inflight);
@@ -150,6 +189,20 @@ describe("buildDaemonPushScanCallback", () => {
 });
 
 describe("buildOneShotPushScanCallback", () => {
+  it("passes the selected named job through to the dispatcher", async () => {
+    const admission = createSingleScanAdmission();
+    const dispatch = vi.fn<(args: DispatchArgs) => Promise<void>>(() => Promise.resolve());
+    admission.reserve();
+    buildOneShotPushScanCallback({
+      config: namedConfig(),
+      admission,
+      onScanStarted: vi.fn(),
+      dispatch,
+    })(NAMED_INFO, PEER);
+    expect(dispatch).toHaveBeenCalledWith(expect.objectContaining(expectedNamedArgs));
+    await settle();
+  });
+
   it("dispatches the first accepted trigger and holds the slot for the rest of the process", async () => {
     const admission = createSingleScanAdmission();
     const scan = deferred();

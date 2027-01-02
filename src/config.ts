@@ -1,4 +1,7 @@
 import { readFileSync } from "node:fs";
+import path from "node:path";
+import { parse as parseToml } from "smol-toml";
+import { isValidJobName, MAX_JOBS, MAX_JOB_NAME_CODE_UNITS } from "./job-names.js";
 import { z } from "zod";
 
 export const DEFAULT_JPEG_QUALITY = 90;
@@ -107,9 +110,11 @@ const scanColorModeRule = (envName: string) =>
 // Universal target DPI. Sanity-bounded only — the real validity check is
 // per-printer at session time (CAPA-advertised lists on ESC/I-2; fixed
 // rasters on legacy).
-const scanResolutionRule = (envName: string) =>
-  z.coerce
-    .number(`${envName} must be a whole number 50-1200`)
+const scanResolutionRule = (envName: string, coerce = true) =>
+  (coerce
+    ? z.coerce.number(`${envName} must be a whole number 50-1200`)
+    : z.number(`${envName} must be a whole number 50-1200`)
+  )
     .int(`${envName} must be a whole number 50-1200`)
     .min(50, `${envName} must be 50-1200`)
     .max(1200, `${envName} must be 50-1200`);
@@ -117,6 +122,86 @@ const scanResolutionRule = (envName: string) =>
 /** The output formats a scan can produce; also the per-format settings' keys. */
 export const SCAN_FORMATS = ["pdf", "jpg"] as const;
 export type ScanFormat = (typeof SCAN_FORMATS)[number];
+
+const namedJobSchema = z.strictObject({
+  name: z
+    .string()
+    .refine(
+      isValidJobName,
+      `name must be non-blank and at most ${MAX_JOB_NAME_CODE_UNITS} UTF-16 code units, without control or invalid characters`,
+    ),
+  format: z.enum(SCAN_FORMATS).optional(),
+  sides: z.enum(["simplex", "duplex"]).optional(),
+  // TOML is typed: a string or boolean is not a resolution, even if an
+  // equivalent environment variable could be coerced to a number.
+  resolution: scanResolutionRule("resolution", false).optional(),
+  colorMode: scanColorModeRule("colorMode").optional(),
+  postProcess: postProcessRule("postProcess").optional(),
+  outputDir: z
+    .string()
+    .refine(
+      (dir) => dir.trim().length > 0 && !dir.includes("\0"),
+      "outputDir must be a non-blank path without NUL characters",
+    )
+    .optional(),
+});
+
+export type NamedJob = z.infer<typeof namedJobSchema>;
+
+/** Strict hexadecimal, zero-based job selection; never parse a partial value. */
+export function findNamedJob(
+  jobs: readonly NamedJob[],
+  jobNumber: string | null,
+): NamedJob | undefined {
+  if (jobNumber === null || jobNumber.length === 0 || /[^0-9a-f]/i.test(jobNumber))
+    return undefined;
+  const index = Number.parseInt(jobNumber, 16);
+  return index < jobs.length ? jobs[index] : undefined;
+}
+
+const namedJobsSchema = z
+  .array(namedJobSchema)
+  .min(1)
+  .max(MAX_JOBS)
+  .superRefine((jobs, ctx) => {
+    const names = new Set<string>();
+    for (const [index, job] of jobs.entries()) {
+      if (names.has(job.name)) {
+        ctx.addIssue({ code: "custom", path: [index, "name"], message: "duplicate job name" });
+      }
+      names.add(job.name);
+    }
+  });
+const jobsFileSchema = z.strictObject({ jobs: namedJobsSchema });
+
+/** Resolve a job's folder under OUTPUT_DIR, unless it is explicitly absolute. */
+export function resolveJobOutputDir(outputDir: string, jobDir?: string): string {
+  if (jobDir === undefined) return outputDir;
+  if (path.isAbsolute(jobDir)) return path.normalize(jobDir);
+  const base = path.resolve(outputDir);
+  const resolved = path.resolve(base, jobDir);
+  const relative = path.relative(base, resolved);
+  if (relative === ".." || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) {
+    throw new Error("relative outputDir must stay inside OUTPUT_DIR");
+  }
+  return resolved;
+}
+
+/** Load the optional job definitions once; a configured but invalid file is fatal. */
+function loadJobsFile(filename: string | undefined): NamedJob[] | undefined {
+  if (filename === undefined) return undefined;
+  if (filename.trim().length === 0) throw new Error("JOBS_FILE must be a non-blank file path");
+  try {
+    const parsed = parseToml(
+      new TextDecoder("utf-8", { fatal: true }).decode(readFileSync(filename)),
+      { unsafeKeyBehaviour: "throw" },
+    );
+    return jobsFileSchema.parse(parsed).jobs;
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    throw new Error(`JOBS_FILE (${filename}): ${message}`, { cause: err });
+  }
+}
 
 // Per-format settings: optional variants of the four scan settings, keyed by
 // the scan's output format (issue #261). Every field is optional — an unset
@@ -150,6 +235,7 @@ export const configSchema = z
     // scanDestId is a hex byte (e.g. "02"); parsed in loadConfig.
     scanDestId: z.number().int().min(1).max(255).default(0x02),
     outputDir: z.string().default("/output"),
+    jobs: namedJobsSchema.optional(),
     healthPort: z.coerce.number().int().min(1).max(65535).default(3000),
     logLevel: z.enum(["debug", "info", "warn", "error"]).default("info"),
     logFormat: z.enum(["text", "json"]).default("text"),
@@ -259,6 +345,17 @@ export const configSchema = z
       .optional(),
   })
   .superRefine((cfg, ctx) => {
+    for (const [index, job] of (cfg.jobs ?? []).entries()) {
+      try {
+        resolveJobOutputDir(cfg.outputDir, job.outputDir);
+      } catch (err) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["jobs", index, "outputDir"],
+          message: `JOBS_FILE: ${err instanceof Error ? err.message : String(err)}`,
+        });
+      }
+    }
     if (Boolean(cfg.printerIp) === Boolean(cfg.printerHostname)) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
@@ -393,6 +490,7 @@ export function loadConfig(): Config {
     scanDestName: process.env.SCAN_DEST_NAME || undefined,
     scanDestId: process.env.SCAN_DEST_ID ? parseInt(process.env.SCAN_DEST_ID, 16) : undefined,
     outputDir: process.env.OUTPUT_DIR || undefined,
+    jobs: loadJobsFile(process.env.JOBS_FILE),
     healthPort: process.env.HEALTH_PORT || undefined,
     logLevel: process.env.LOG_LEVEL || undefined,
     logFormat: process.env.LOG_FORMAT || undefined,

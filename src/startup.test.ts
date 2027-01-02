@@ -73,6 +73,26 @@ const DS575W_JOB_NUMBER_INFO: PushScanInfo = {
 };
 
 describe("resolveScanDispatch", () => {
+  it("resolves Start-only scanners to the first job and refuses unknown named jobs", () => {
+    const config = makeConfig({
+      jobs: [{ name: "First", sides: "simplex", format: "jpg" }, { name: "Second" }],
+    });
+    expect(resolveScanDispatch(FF680W_JOB_NUMBER_INFO, config)).toMatchObject({
+      duplex: false,
+      action: "jpg",
+    });
+    expect(resolveScanDispatch({ ...FF680W_JOB_NUMBER_INFO, jobNumber: null }, config)).toBeNull();
+    expect(resolveScanDispatch({ ...FF680W_JOB_NUMBER_INFO, jobNumber: "2" }, config)).toBeNull();
+  });
+  it("ignores named jobs for a panel format and sides selection", () => {
+    const config = makeConfig({ jobs: [{ name: "First", sides: "duplex", format: "jpg" }] });
+    expect(
+      resolveScanDispatch(
+        { ...FF680W_JOB_NUMBER_INFO, pushScanId: "02", duplex: false, action: "pdf" },
+        config,
+      ),
+    ).toEqual({ duplex: false, action: "pdf" });
+  });
   it("uses SCAN_FORMAT + SCAN_SIDES for FF-680W-style JobNumberIn scans (duplex)", () => {
     expect(
       resolveScanDispatch(
@@ -262,6 +282,107 @@ describe("buildPushScanServerOptions", () => {
     runJobListCommitMock.mockReset().mockResolvedValue(undefined);
     runJobNumberCommitMock.mockReset().mockResolvedValue(Buffer.from("0300020000020001", "hex"));
     detectTlsMock.mockReset().mockResolvedValue(false);
+  });
+
+  describe("named job admission (issue #295)", () => {
+    const config = makeConfig({ jobs: [{ name: "Documents" }, { name: "Photos" }] });
+    const info = { ...FF680W_JOB_NUMBER_INFO, productName: "PID 0164" };
+    const ctx = (
+      kind: "jobList" | "pushScan",
+      jobNumber: string | null,
+      peerAddress = "192.0.2.5",
+    ) => ({
+      kind,
+      headers: "",
+      body: "",
+      xuid: "1",
+      capabilities: [],
+      peerAddress,
+      info: { ...info, jobNumber },
+      onAbandon: () => {},
+    });
+    it("only accepts a valid job after committing the ordered list to that peer", async () => {
+      const options = buildPushScanServerOptions(config, undefined, NO_GATE);
+      await expect(options.beforeResponse!(ctx("pushScan", "0"))).rejects.toThrow(
+        /not been successfully committed/,
+      );
+      await options.beforeResponse!(ctx("jobList", null));
+      expect(runJobListCommitMock).toHaveBeenCalledWith({ printerIp: "192.0.2.5" }, [
+        "Documents",
+        "Photos",
+      ]);
+      await expect(options.beforeResponse!(ctx("pushScan", "1"))).resolves.toBeUndefined();
+      expect(runJobNumberCommitMock).toHaveBeenCalledTimes(1);
+      await expect(options.beforeResponse!(ctx("pushScan", "0", "192.0.2.6"))).rejects.toThrow(
+        /not been successfully committed/,
+      );
+    });
+    it.each([null, "", "2", "1x", "0x1", "1\n", "-1"])(
+      "refuses an invalid job number (%j) before JOBR",
+      async (number) => {
+        const options = buildPushScanServerOptions(config, undefined, NO_GATE);
+        await options.beforeResponse!(ctx("jobList", null));
+        await expect(options.beforeResponse!(ctx("pushScan", number))).rejects.toBeInstanceOf(
+          PushScanRefusedError,
+        );
+        expect(runJobNumberCommitMock).not.toHaveBeenCalled();
+      },
+    );
+    it("refuses after a failed JOBW, even for an inferred v3 product", async () => {
+      runJobListCommitMock.mockRejectedValueOnce(new Error("JOBW failed"));
+      const options = buildPushScanServerOptions(config, undefined, NO_GATE);
+      await expect(options.beforeResponse!(ctx("jobList", null))).rejects.toThrow("JOBW failed");
+      await expect(options.beforeResponse!(ctx("pushScan", "0"))).rejects.toThrow(
+        /not been successfully committed/,
+      );
+    });
+    it("does not carry a successful commit across server restarts", async () => {
+      await buildPushScanServerOptions(config, undefined, NO_GATE).beforeResponse!(
+        ctx("jobList", null),
+      );
+      await expect(
+        buildPushScanServerOptions(config, undefined, NO_GATE).beforeResponse!(
+          ctx("pushScan", "0"),
+        ),
+      ).rejects.toThrow(/not been successfully committed/);
+    });
+    it("invalidates an earlier list when a replacement fails", async () => {
+      const options = buildPushScanServerOptions(config, undefined, NO_GATE);
+      await options.beforeResponse!(ctx("jobList", null));
+      runJobListCommitMock.mockRejectedValueOnce(new Error("JOBW failed"));
+      await expect(options.beforeResponse!(ctx("jobList", null))).rejects.toThrow("JOBW failed");
+      await expect(options.beforeResponse!(ctx("pushScan", "0"))).rejects.toThrow(
+        /not been successfully committed/,
+      );
+    });
+    it("refuses a list when inferred TLS job control would have been skipped", async () => {
+      detectTlsMock.mockResolvedValueOnce(true);
+      const options = buildPushScanServerOptions(config, undefined, NO_GATE);
+      await expect(options.beforeResponse!(ctx("jobList", null))).rejects.toBeInstanceOf(
+        PushScanRefusedError,
+      );
+      expect(runJobListCommitMock).not.toHaveBeenCalled();
+      await expect(options.beforeResponse!(ctx("pushScan", "0"))).rejects.toThrow(
+        /not been successfully committed/,
+      );
+    });
+    it("refuses when JOBR fails instead of silently running a named job", async () => {
+      const options = buildPushScanServerOptions(config, undefined, NO_GATE);
+      await options.beforeResponse!(ctx("jobList", null));
+      runJobNumberCommitMock.mockRejectedValueOnce(new Error("JOBR failed"));
+      await expect(options.beforeResponse!(ctx("pushScan", "0"))).rejects.toThrow("JOBR failed");
+    });
+    it("leaves panel-choice scans independent of the named job list", async () => {
+      const options = buildPushScanServerOptions(config, undefined, NO_GATE);
+      const request = ctx("pushScan", null);
+      await expect(
+        options.beforeResponse!({
+          ...request,
+          info: { ...request.info, pushScanId: "02", action: "pdf" },
+        }),
+      ).resolves.toBeUndefined();
+      expect(runJobNumberCommitMock).not.toHaveBeenCalled();
+    });
   });
 
   it("runs job control over TLS, with the session's SNI name, when port 1865 is TLS", async () => {
@@ -878,6 +999,39 @@ describe("dispatchScanSession", () => {
     runEsci2ScanMock.mockReset().mockResolvedValue(undefined);
     runEsci2ScanOverPlainMock.mockReset().mockResolvedValue(undefined);
     runEsciScanMock.mockReset().mockResolvedValue(undefined);
+  });
+
+  it("dispatches the selected named job with job > per-format > global settings", async () => {
+    detectVariantMock.mockResolvedValue("esci2-plain");
+    const config = makeConfig({
+      outputDir: "/test-output",
+      scanFormat: "pdf",
+      scanSides: "duplex",
+      scanResolution: 100,
+      jpegQuality: 80,
+      postProcess: "document",
+      scanColorMode: "color",
+      perFormat: { pdf: {}, jpg: { scanResolution: 400, scanColorMode: "auto", jpegQuality: 85 } },
+      jobs: [
+        { name: "Default" },
+        { name: "Photos", format: "jpg", sides: "simplex", resolution: 600, outputDir: "photos" },
+      ],
+    });
+    const scan = resolveScanDispatch({ ...FF680W_JOB_NUMBER_INFO, jobNumber: "1" }, config);
+    expect(scan).not.toBeNull();
+    await dispatchScanSession({ config, ...scan!, paperless: undefined, productName: "PID 0164" });
+    expect(runEsci2ScanOverPlainMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        action: "jpg",
+        duplex: false,
+        resolution: 600,
+        colorMode: "auto",
+        jpegQuality: 85,
+        postProcess: "document",
+        outputDir: "/test-output/photos",
+      }),
+    );
+    expect(config.outputDir).toBe("/test-output");
   });
 
   it("forwards the configured override, IP and push-scan PID to detectVariant", async () => {

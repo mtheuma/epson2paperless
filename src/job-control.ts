@@ -8,6 +8,7 @@ import {
   type IsPacket,
 } from "./protocol.js";
 import { createLogger } from "./logger.js";
+import { MAX_JOBS, MAX_JOB_NAME_CODE_UNITS, isValidJobName } from "./job-names.js";
 
 const log = createLogger("job-control");
 
@@ -77,12 +78,45 @@ export function buildDummyJobWritePacket(): Buffer {
   return buildJobPacket(JOBW_DUMMY_COMMAND, 0);
 }
 
+/**
+ * A JOBW list uses array order as the zero-based job number (issue #295).
+ * Keep the existing dummy record's opaque trailing metadata for every name;
+ * this packet advertises choices, not the actual scan settings.
+ */
+export function buildNamedJobWritePacket(names: readonly string[]): Buffer {
+  if (names.length < 1 || names.length > MAX_JOBS) {
+    throw new Error(`JOBW requires 1-${MAX_JOBS} jobs`);
+  }
+  const trailer = JOBW_DUMMY_COMMAND.subarray(-10);
+  const records = names.map((name, index) => {
+    if (!isValidJobName(name)) {
+      throw new Error(
+        `JOBW job ${index + 1} needs a non-blank name of at most ${MAX_JOB_NAME_CODE_UNITS} UTF-16 code units without control or invalid characters`,
+      );
+    }
+    const encoded = Buffer.from(name, "utf16le");
+    const prefix = Buffer.alloc(3);
+    prefix.writeUInt16LE(encoded.length, 0);
+    return Buffer.concat([prefix, encoded, trailer]);
+  });
+  const body = Buffer.concat([Buffer.alloc(1), ...records]);
+  const header = Buffer.from(JOBW_DUMMY_COMMAND.subarray(0, 26));
+  header[20] = names.length;
+  header[21] = header.length;
+  header.writeUInt32LE(body.length, 22);
+  return buildJobPacket(Buffer.concat([header, body]), 0);
+}
+
 export function buildJobReadPacket(): Buffer {
   return buildJobPacket(JOBR_COMMAND, 8);
 }
 
-export async function runJobListCommit(opts: JobControlOptions): Promise<void> {
-  await runJobControl(opts, buildDummyJobWritePacket(), 0, "JOBW");
+export async function runJobListCommit(
+  opts: JobControlOptions,
+  names?: readonly string[],
+): Promise<void> {
+  const packet = names === undefined ? buildDummyJobWritePacket() : buildNamedJobWritePacket(names);
+  await runJobControl(opts, packet, 0, "JOBW");
 }
 
 export async function runJobNumberCommit(opts: JobControlOptions): Promise<Buffer> {

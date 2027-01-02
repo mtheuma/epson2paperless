@@ -16,6 +16,7 @@ services:
       LOG_LEVEL: info
       # TZ: Europe/London       # scan-filename timestamps; unset = container zone (UTC in this image)
       # OUTPUT_DIR: /output       # image default; override only if you change the volume target path below
+      # JOBS_FILE: /app/jobs.toml  # optional named panel jobs; also enable the read-only mount below
       # PREVIEW_ACTION: reject    # default; override to jpg|pdf to rewrite panel's "Preview on Computer"
       # TEMP_DIR: /tmp            # default; override if /tmp is tmpfs-constrained
       # SHUTDOWN_TIMEOUT_MS: 120000   # default; raise for long ADF stacks (~15 s/page) and raise stop_grace_period to match
@@ -31,6 +32,7 @@ services:
       # PRINTER_PROTOCOL: esci2                 # required when using certificate pinning
     volumes:
       - ./output:/output
+      # - ./jobs.toml:/app/jobs.toml:ro
     healthcheck:
       test:
         - CMD

@@ -255,6 +255,35 @@ Four settings can differ between PDF and JPG scans, for example small greyscale 
 | `JPEG_QUALITY`    | `JPEG_QUALITY_PDF`    | `JPEG_QUALITY_JPG`    |
 | `POST_PROCESS`    | `POST_PROCESS_PDF`    | `POST_PROCESS_JPG`    |
 
+### Named panel jobs
+
+For job-list scanners (including the DS-780N), set `JOBS_FILE` to the path of a TOML file to advertise multiple named jobs instead of the default dummy job. The order of `[[jobs]]` tables is the order on the panel.
+
+```toml
+[[jobs]]
+name = "Documents"
+format = "pdf"
+sides = "duplex"
+resolution = 300
+colorMode = "auto"
+postProcess = "document"
+outputDir = "documents"
+
+[[jobs]]
+name = "Photos"
+format = "jpg"
+sides = "simplex"
+outputDir = "photos"
+```
+
+Only `name` is required. Names must be unique and non-blank, with at most 30 UTF-16 code units (60 UTF-16LE bytes); the list must contain 1–30 jobs. These are conservative limits verified with Document Capture Pro on the DS-780N using ASCII names; other Unicode characters have not been verified on the hardware. Unknown keys and invalid values stop startup with an error.
+
+`format` (`pdf`/`jpg`) and `sides` (`simplex`/`duplex`) fall back to `SCAN_FORMAT` and `SCAN_SIDES`. The optional `resolution` (integer 50–1200), `colorMode` (`color`/`grayscale`/`auto`) and `postProcess` (`none`/`document`) override the per-format setting, then the global setting. `outputDir` is an absolute folder or a relative folder inside `OUTPUT_DIR`; omitted, it uses `OUTPUT_DIR`. Output folders inside a container must be writable and mounted as appropriate. Paperless direct upload and deletion settings remain global.
+
+For example, mount the TOML file read-only using `./jobs.toml:/app/jobs.toml:ro` and set `JOBS_FILE=/app/jobs.toml`. Restart the service after any edit. Unset `JOBS_FILE` for the original single-job behaviour.
+
+A scanner's job number identifies the zero-based list in hexadecimal; Start-only scanners that send `0` run the first job. A named-job scan with a missing or unknown number, or without a successful list commit to that scanner since startup, is refused. Scanners that supply their own format and sides from the panel, the webhook and `scan:now` continue to use their existing settings, not named jobs.
+
 ### Verifying the printer's TLS certificate
 
 By default, the service connects to the printer with TLS verification disabled. The printer ships a self-signed certificate with no published fingerprint, so standard validation can't apply. See [`SECURITY.md`](SECURITY.md) for the full rationale.
