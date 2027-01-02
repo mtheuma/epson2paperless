@@ -50,24 +50,26 @@ The Action values are distinct panel options, not bit flags: `3` is not JPG + PD
 
 Action handling has two stages. `computeActionFromId` decodes the code to `jpg`, `pdf`, `preview` or `unknown` (`3` and any other value). `resolveEffectiveAction` then applies `PREVIEW_ACTION` and returns `jpg`, `pdf` or `null` (no scan). Preview is refused by default, and `PREVIEW_ACTION=jpg` or `pdf` turns it into a real scan. Panels don't always label it Preview: the ET-3700's "User setting" preset sends `4` too. A refused action still gets the 200 OK; no scan session follows, so the printer times out and shows "Communication problem".
 
-Some scanners send no `PushScanIDIn` at all. The button-only FF-680W and DS-575W, and the DS-780N (which has a panel), send a `PushScan` carrying only a `JobNumberIn`, and such a trigger takes its sides and format from `SCAN_SIDES` and `SCAN_FORMAT`. This applies to any v3 trigger without a `PushScanIDIn` (and to the FF-680W and DS-575W whatever version they send); a v2 trigger without one is refused.
+Some scanners send no `PushScanIDIn` at all. The button-only FF-680W and DS-575W, and the DS-780N (which has a panel), send a `PushScan` carrying only a `JobNumberIn`, and such a trigger takes its sides and format from the named job if configured, otherwise from `SCAN_SIDES` and `SCAN_FORMAT`. This applies to any v3 trigger without a `PushScanIDIn` (and to the FF-680W and DS-575W whatever version they send); a v2 trigger without one is refused.
 
 ### Job control (NetScanMonitor v3)
 
 Two kinds of v3 request (`x-protocol-version : 3.00`) are answered only after a job-control exchange with the printer, on a connection of its own to port 1865. A v3 `PushScan` that carries a `PushScanIDIn`, and a `ScanEnd`, get none.
 
-| Request                           | Step   | Command                  | Reply payload |
-| --------------------------------- | ------ | ------------------------ | ------------- |
-| `JobList`                         | `JOBW` | A fixed dummy-job record | Empty         |
-| `PushScan` with no `PushScanIDIn` | `JOBR` | `JOBR`                   | 8 bytes       |
+| Request                           | Step   | Command                 | Reply payload |
+| --------------------------------- | ------ | ----------------------- | ------------- |
+| `JobList`                         | `JOBW` | Dummy or named job list | Empty         |
+| `PushScan` with no `PushScanIDIn` | `JOBR` | `JOBR`                  | 8 bytes       |
 
 Each exchange is welcome (`0x8000`) → lock (`0x2100`, 30 s timeout) → lock ack (`0xa100`, `06`) → job packet → job reply (`0xa300`, payload length checked) → unlock (`0x2101`) → unlock ack (`0xa101`). The job packet is IS type `0x2300` carrying the passthru's 8-byte `cmd_size` / `reply_size` header and then the command. Every read times out after 3 s. A failure after the lock still sends the unlock, so the printer isn't left locked against the scan session that opens on the same port moments later.
+
+The `JOBW` command has a 26-byte header. Byte 20 holds the job count, byte 21 the header length (`0x1a`), and bytes 22–25 hold the remaining body length as an unsigned little-endian value. The body begins with `00`, followed by each record in panel order: a three-byte name prefix (the UTF-16LE byte length in the first two bytes, then `00`), the UTF-16LE name and the opaque ten-byte metadata suffix. Named-job records retain the suffix of the existing dummy record; the service applies the actual settings after selection, not through this metadata. `JobNumberIn` is the zero-based hexadecimal index into the committed list (DS-780N, issue #295). A named list must commit successfully before a job-number trigger can run; an invalid index or failed job-control step is refused.
 
 The connection uses the transport the scan session will: TLS when port 1865 is TLS, plain TCP otherwise. A TLS printer sends its welcome only inside TLS, so a plain connection to it gets nothing. `PRINTER_PROTOCOL=esci2` selects TLS and the other explicit values plain TCP. Under `auto` the probe's TLS step runs first (`detectTls` in `src/protocol-probe.ts`) with a 1 s timeout: a positive result is cached with the scan session's, a negative one is remembered for 10 s so the `JobList` and its `PushScan` share one probe. If a plain attempt then gets no bytes at all, the probe runs once more with the full 3 s timeout and the step is retried over TLS when it succeeds. A TLS attempt that fails before anything is written (connect, handshake, or a silent welcome) is retried once after 300 ms. The TLS connection takes the scan session's SNI name and `PRINTER_CERT_FINGERPRINT` pin. Some FF-680W firmware (SP18P4 18.61, issue #260) serves port 1865 over TLS; the exchange inside is the same. Job control over TLS runs only for the FF-680W, DS-575W and ES-C320W (whose port 1865 is always TLS, issue #212): for a printer whose job control is inferred, a step on a TLS port is skipped, and the request is answered without it.
 
 The `JobList` response echoes the request's `CapabilityIn` values as `CapabilityOut`. The `PushScan` that follows a `JobList` arrives on a fresh connection (about 0.7 s later on the FF-680W). An admitted `PushScan` holds the scan slot through its `JOBR` round-trip; a `JobList` never takes the slot.
 
-Job control follows the request, not the model: v1 and v2 requests get none, except from the FF-680W, DS-575W and ES-C320W, whose job control is confirmed on the wire and runs whatever version they send. For those three a job-control failure is answered with `ERROR`. For any other printer job control is inferred from the request: its first v3 request logs that once, and a failure warns and the scan carries on. `src/job-control.ts` runs the exchanges; `buildPushScanServerOptions` in `src/startup.ts` routes them.
+Job control follows the request, not the model: v1 and v2 requests get none, except from the FF-680W, DS-575W and ES-C320W, whose job control is confirmed on the wire and runs whatever version they send. For those three a job-control failure is answered with `ERROR`. For any other printer job control is inferred from the request: its first v3 request logs that once, and a failure warns and the scan carries on unless named jobs are configured, in which case the job-control request is refused. `src/job-control.ts` runs the exchanges; `buildPushScanServerOptions` in `src/startup.ts` routes them.
 
 ## Scan session variants on port 1865
 

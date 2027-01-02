@@ -5,6 +5,7 @@ import tls from "node:tls";
 import {
   JobControlStartError,
   buildDummyJobWritePacket,
+  buildNamedJobWritePacket,
   buildJobReadPacket,
   runJobListCommit,
   runJobNumberCommit,
@@ -27,6 +28,50 @@ describe("FF-680W job-control packet builders", () => {
       "49532300000c0000000c000000000004000000084a4f4252",
     );
   });
+});
+
+describe("named JOBW packet builder", () => {
+  it("preserves every existing dummy-job byte for a named Dummy", () => {
+    expect(buildNamedJobWritePacket(["Dummy"])).toEqual(buildDummyJobWritePacket());
+  });
+
+  it("encodes two jobs in order with the observed JOBW count and length layout", () => {
+    // The TEST-A / TEST-B capture confirms the count, lengths and UTF-16LE
+    // names. The record's opaque trailer deliberately matches our existing
+    // dummy job instead of copying DCP's scan-specific metadata.
+    const command =
+      "4a4f425700000000000000000000000000000000021a3300000000" +
+      "0c000054004500530054002d00410003000000020000020100" +
+      "0c000054004500530054002d00420003000000020000020100";
+    expect(buildNamedJobWritePacket(["TEST-A", "TEST-B"]).toString("hex")).toBe(
+      "49532300000c0000005500000000004d00000000" + command,
+    );
+  });
+
+  it("accepts 30 jobs and 30 UTF-16 code units, with the name length in bytes", () => {
+    const names = Array.from({ length: 30 }, () => "😀".repeat(15));
+    const packet = buildNamedJobWritePacket(names);
+    const command = packet.subarray(20);
+    expect(command[20]).toBe(30);
+    expect(command[21]).toBe(26);
+    expect(command.readUInt32LE(22)).toBe(1 + 30 * (3 + 60 + 10));
+    expect(command.readUInt16LE(27)).toBe(60);
+    expect(command.subarray(30, 90).toString("utf16le")).toBe(names[0]);
+  });
+
+  it.each([{ names: [] }, { names: Array.from({ length: 31 }, () => "A") }])(
+    "rejects an invalid job count",
+    ({ names }) => {
+      expect(() => buildNamedJobWritePacket(names)).toThrow(/1-30 jobs/);
+    },
+  );
+
+  it.each(["", "   ", "x".repeat(31), "😀".repeat(16), "A\u0000B", "A\nB", "\ud800"])(
+    "rejects an invalid job name (%j)",
+    (name) => {
+      expect(() => buildNamedJobWritePacket([name])).toThrow(/job 1 needs a non-blank name/);
+    },
+  );
 });
 
 // Minimal scripted socket: replies to each write via `onWrite`, and records
@@ -115,6 +160,25 @@ describe("runJobControl over TLS (issue #260)", () => {
     setImmediate(() => fake.emit("data", welcome));
     await p;
     expect(fake.writes.map(isType)).toEqual([0x2100, 0x2300, 0x2101]);
+  });
+
+  it("writes the named list in the same commit transaction", async () => {
+    const fake = new FakeTlsJobSocket(scripted, "AA");
+    const names = ["TEST-A", "TEST-B"];
+    const pending = runJobListCommit(
+      {
+        printerIp: "192.0.2.1",
+        timeoutMs: 200,
+        tls: { servername: "\x02" },
+        socketFactory: () => asSocket(fake),
+      },
+      names,
+    );
+    fake.emit("secureConnect");
+    setImmediate(() => fake.emit("data", welcome));
+    await pending;
+    expect(fake.writes.map(isType)).toEqual([0x2100, 0x2300, 0x2101]);
+    expect(fake.writes[1]).toEqual(buildNamedJobWritePacket(names));
   });
 
   it("refuses a cert that does not match the pin, before sending anything", async () => {

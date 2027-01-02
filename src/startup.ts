@@ -1,6 +1,8 @@
 import {
   describePerFormatSettings,
   effectiveScanSettings,
+  findNamedJob,
+  resolveJobOutputDir,
   isPaperlessEnabled,
   resolveGrayscaleConversion,
   type Config,
@@ -37,6 +39,7 @@ export function logStartupBanner(config: Config, modeMessage: string): void {
   log.info(`Printer target: ${config.printerIp ?? config.printerHostname}`);
   log.info(`Destination name: ${config.scanDestName}`);
   log.info(`Output directory: ${config.outputDir}`);
+  if (config.jobs) log.info(`Named jobs configured: ${config.jobs.length}`);
 
   if (isPaperlessEnabled(config)) {
     const retention = config.paperlessDeleteAfterUpload
@@ -214,6 +217,11 @@ export function buildPushScanServerOptions(
   const inferredJobControl = new Set<string | null>();
   // ...and those whose job control has been announced as skipped (TLS port).
   const skippedJobControl = new Set<string | null>();
+  const namedJobs = config.jobs;
+  // Job lists can be requested while another JobList is in progress. Each
+  // attempt owns its own state; an older attempt cannot mark a more recent
+  // unsuccessful list as committed. A fresh server starts with no entries.
+  const jobLists = new Map<string, { committed: boolean }>();
   return {
     validatePeer: target ? (peer) => target.accepts(peer) : undefined,
     beforeResponse: async ({ kind, info, peerAddress, onAbandon }) => {
@@ -246,9 +254,24 @@ export function buildPushScanServerOptions(
       const step = jobControlFor(kind, info);
       if (step === null) return;
 
+      let listState: { committed: boolean } | undefined;
+      if (namedJobs) {
+        if (step === "JOBW") {
+          listState = { committed: false };
+          jobLists.set(targetIp, listState);
+        } else {
+          if (!findNamedJob(namedJobs, info.jobNumber)) {
+            throw new PushScanRefusedError("missing or unknown JobNumberIn for named jobs");
+          }
+          if (!jobLists.get(targetIp)?.committed) {
+            throw new PushScanRefusedError("named job list has not been successfully committed");
+          }
+        }
+      }
+
       const printer = info.productName ?? "Printer with no ProductNameIn";
       const confirmed = hasConfirmedJobControl(info.productName);
-      if (!confirmed && !inferredJobControl.has(info.productName)) {
+      if (!namedJobs && !confirmed && !inferredJobControl.has(info.productName)) {
         inferredJobControl.add(info.productName);
         log.info(
           `${printer} sent a v3 ${kind} — job control ` +
@@ -277,8 +300,20 @@ export function buildPushScanServerOptions(
           }
           const transport = overTls ? "TLS" : "TCP";
           if (step === "JOBW") {
-            log.debug(`${printer} JobList received — committing dummy job over ${transport}/1865`);
-            await runJobListCommit(jobControl);
+            if (namedJobs) {
+              log.debug(
+                `${printer} JobList received — committing ${namedJobs.length} named jobs over ${transport}/1865`,
+              );
+              await runJobListCommit(
+                jobControl,
+                namedJobs.map((job) => job.name),
+              );
+            } else {
+              log.debug(
+                `${printer} JobList received — committing dummy job over ${transport}/1865`,
+              );
+              await runJobListCommit(jobControl);
+            }
           } else {
             log.debug(
               `${printer} PushScan (JobNumberIn=${info.jobNumber}) received — ` +
@@ -304,6 +339,11 @@ export function buildPushScanServerOptions(
 
         const overTls = await detectTls(probe);
         if (overTls && !confirmed) {
+          if (namedJobs) {
+            throw new PushScanRefusedError(
+              "named jobs require job control confirmed on this TLS model",
+            );
+          }
           // Job control over TLS is seen on the wire for the FF-680W (issue
           // #260) and the ES-C320W (issue #212); the DS-575W, the FF-680W's
           // sibling, is taken to match. For a printer whose job control is
@@ -341,7 +381,7 @@ export function buildPushScanServerOptions(
           }
         }
       } catch (err) {
-        if (confirmed) throw err;
+        if (confirmed || namedJobs) throw err;
         log.warn(
           `${printer} ${step} job-control step failed — carrying on with the scan ` +
             `(job control is inferred for this printer)`,
@@ -350,6 +390,7 @@ export function buildPushScanServerOptions(
       }
 
       if (step === "JOBW") {
+        if (listState) listState.committed = true;
         // The PushScan that follows is the real trigger. The daemon's drain
         // must stay up for it (one-shot's coordinator already does), and
         // admission must not refuse it — hence a hand-off, not a reserved slot.
@@ -458,8 +499,7 @@ export function buildDaemonPushScanCallback(deps: DaemonPushScanDeps): PushScanC
     const session = sessionEndSignal();
     const scanPromise = dispatch({
       config,
-      duplex: scan.duplex,
-      action: scan.action,
+      ...scan,
       paperless: buildPaperlessOptions(config),
       productName: info.productName,
       printerIp: peerAddress,
@@ -513,8 +553,7 @@ export function buildOneShotPushScanCallback(deps: OneShotPushScanDeps): PushSca
     onScanStarted({
       scan: dispatch({
         config,
-        duplex: scan.duplex,
-        action: scan.action,
+        ...scan,
         paperless: buildPaperlessOptions(config),
         productName: info.productName,
         printerIp: peerAddress,
@@ -591,7 +630,12 @@ export function buildScanTriggerOptions(deps: ScanWebhookDeps): ScanTriggerOptio
 export function resolveScanDispatch(
   info: PushScanInfo,
   config: Config,
-): { duplex: boolean; action: "jpg" | "pdf" } | null {
+): {
+  duplex: boolean;
+  action: "jpg" | "pdf";
+  overrides?: Partial<ScanSettings>;
+  outputDir?: string;
+} | null {
   const effective = resolveEffectiveAction(info.action, config.previewAction);
   if (effective !== null) {
     return { duplex: info.duplex, action: effective };
@@ -602,6 +646,21 @@ export function resolveScanDispatch(
   // trigger without one stays refused, unless its printer's job control is
   // confirmed (usesV3Flow).
   if (usesV3Flow(info) && info.pushScanId === null) {
+    if (config.jobs) {
+      const job = findNamedJob(config.jobs, info.jobNumber);
+      if (!job) return null;
+      log.info(`Selected named job: ${job.name}`);
+      return {
+        duplex: (job.sides ?? config.scanSides) === "duplex",
+        action: job.format ?? config.scanFormat,
+        overrides: {
+          scanResolution: job.resolution,
+          scanColorMode: job.colorMode,
+          postProcess: job.postProcess,
+        },
+        outputDir: resolveJobOutputDir(config.outputDir, job.outputDir),
+      };
+    }
     const duplex = config.scanSides === "duplex";
     const job = info.jobNumber === null ? "" : ` (JobNumberIn=${info.jobNumber})`;
     log.info(
@@ -619,10 +678,12 @@ export interface DispatchArgs {
   duplex: boolean;
   action: "jpg" | "pdf";
   /**
-   * Settings for this scan only (the POST /scan query). They outrank the
+   * Settings for this scan only (a named job or the POST /scan query). They outrank the
    * per-format and global settings; see effectiveScanSettings.
    */
   overrides?: Partial<ScanSettings>;
+  /** Optional output folder for a named job. */
+  outputDir?: string;
   paperless: PaperlessUploadOptions | undefined;
   productName: string | null;
   printerIp?: string;
@@ -645,6 +706,7 @@ export async function dispatchScanSession(args: DispatchArgs): Promise<void> {
   // Resolved once, by output format, for every trigger path: panel, Preview
   // override, webhook and the SCAN_FORMAT fallback all arrive here.
   const settings = effectiveScanSettings(args.config, args.action, args.overrides);
+  const outputDir = args.outputDir ?? args.config.outputDir;
   log.info(
     `Scan settings (${args.action}): resolution=${settings.scanResolution ?? "model default"}, ` +
       `colorMode=${settings.scanColorMode}, jpegQuality=${settings.jpegQuality}, ` +
@@ -675,7 +737,7 @@ export async function dispatchScanSession(args: DispatchArgs): Promise<void> {
       printerIp,
       port: 1865,
       destId: args.config.scanDestId,
-      outputDir: args.config.outputDir,
+      outputDir,
       tempDir: args.config.tempDir,
       duplex: args.duplex,
       action: args.action,
@@ -700,7 +762,7 @@ export async function dispatchScanSession(args: DispatchArgs): Promise<void> {
       printerIp,
       port: 1865,
       destId: args.config.scanDestId,
-      outputDir: args.config.outputDir,
+      outputDir,
       tempDir: args.config.tempDir,
       duplex: args.duplex,
       action: args.action,
@@ -732,7 +794,7 @@ export async function dispatchScanSession(args: DispatchArgs): Promise<void> {
   return runEsciScan({
     printerIp,
     port: 1865,
-    outputDir: args.config.outputDir,
+    outputDir,
     tempDir: args.config.tempDir,
     entry,
     duplex: args.duplex,

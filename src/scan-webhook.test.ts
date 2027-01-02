@@ -214,6 +214,21 @@ describe("scan webhook wiring", () => {
     });
   });
 
+  it("ignores named jobs for webhook requests", async () => {
+    h = await harness({
+      config: makeConfig({
+        scanFormat: "pdf",
+        jobs: [{ name: "Panel-only", format: "jpg", outputDir: "photos", resolution: 600 }],
+      }),
+    });
+    expect(await post(h.base)).toBe(202);
+    await settle();
+    const args = h.dispatch.mock.calls[0][0];
+    expect(args.action).toBe("pdf");
+    expect(args.outputDir).toBeUndefined();
+    expect(args.overrides?.scanResolution).not.toBe(600);
+  });
+
   it("logs the effective settings on acceptance", async () => {
     const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
     try {

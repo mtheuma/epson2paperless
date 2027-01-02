@@ -21,6 +21,7 @@ describe("loadConfig", () => {
     delete process.env.SCAN_DEST_NAME;
     delete process.env.SCAN_DEST_ID;
     delete process.env.OUTPUT_DIR;
+    delete process.env.JOBS_FILE;
     delete process.env.HEALTH_PORT;
     delete process.env.LOG_LEVEL;
     delete process.env.LOG_FORMAT;

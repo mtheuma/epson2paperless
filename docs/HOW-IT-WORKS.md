@@ -35,6 +35,8 @@ The SOAP body's `PushScanIDIn` value carries the panel's choices: byte 0 is Side
 
 Button-only scanners (the FF-680W, DS-575W and ES-C320W) and the DS-780N send no `PushScanIDIn`, so their sides and format come from `SCAN_SIDES` and `SCAN_FORMAT`. A `JobList`, or a `PushScan` with no `PushScanIDIn`, gets a short job-control exchange over TCP/1865 before the service answers it, when it is a NetScanMonitor v3 request or comes from one of the three button-only scanners. [PROTOCOL-REFERENCE.md](PROTOCOL-REFERENCE.md#panel-trigger-tcp-soap-ish) covers both.
 
+With an optional TOML `JOBS_FILE`, job-list requests commit the ordered named jobs instead of the dummy. A job-number trigger is admitted only after a successful list commit to its peer and only when its hexadecimal number selects a configured job. The selected job supplies the optional format, sides, scan-setting overrides and output folder before dispatch. Scans that carry panel choices or originate on the host do not select a named job.
+
 The printer serves one scan session at a time, so the panel trigger and the webhook share one scan slot (`src/scan-admission.ts`). A panel trigger that arrives while the slot is taken is answered with the protocol `ERROR` response and the panel shows an error; a webhook request gets `409`. An admitted trigger holds the slot from that moment, so a webhook request can't start a second scan while the response, or the job-control read that precedes it for a v3 request, is still in progress. A scan gives the slot up when its scan session ends: its output file and Paperless upload finish in the background while the next trigger is admitted.
 
 Implemented in `src/pushscan.ts`, with job control in `src/job-control.ts`.
